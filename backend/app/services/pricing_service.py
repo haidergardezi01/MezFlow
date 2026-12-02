@@ -1,5 +1,5 @@
 from decimal import Decimal
-from typing import List, Tuple, Dict
+from typing import Dict, List, Optional, Tuple
 from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -12,6 +12,7 @@ async def validate_and_compute_item_price(
     db: AsyncSession,
     item_id: UUID,
     selected_modifier_option_ids: List[UUID],
+    restaurant_id: Optional[UUID] = None,
 ) -> Tuple[MenuItem, List[ModifierOption], Decimal]:
     """
     Server-authoritative price calculation (NFR-06).
@@ -20,6 +21,8 @@ async def validate_and_compute_item_price(
     """
     # 1. Fetch MenuItem
     item_query = select(MenuItem).where(MenuItem.id == item_id)
+    if restaurant_id is not None:
+        item_query = item_query.where(MenuItem.restaurant_id == restaurant_id)
     item_res = await db.execute(item_query)
     item = item_res.scalar_one_or_none()
 

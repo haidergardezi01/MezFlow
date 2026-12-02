@@ -20,36 +20,41 @@ def generate_table_qr_token(table_number: int) -> str:
 
 
 async def lookup_table_by_token(
-    db: AsyncSession, qr_code_token: str
+    db: AsyncSession, qr_code_token: str, restaurant_ref: Optional[str] = None
 ) -> TableLookupResponse:
-    """Validates QR code token and returns table and restaurant details."""
+    """Validates a QR token and returns table and restaurant details.
+
+    restaurant_ref is the slug or id from the URL (/r/<restaurant>/t/<token>). When it is
+    given, the table must belong to that restaurant. The short table-number form
+    ('table-4', '4') is only accepted together with a restaurant, so it can never
+    open another restaurant's table.
+    """
+    restaurant_filter = None
+    if restaurant_ref:
+        try:
+            restaurant_filter = Restaurant.id == UUID(restaurant_ref)
+        except ValueError:
+            restaurant_filter = Restaurant.slug == restaurant_ref.lower()
+
     query = (
         select(Table, Restaurant)
         .join(Restaurant, Table.restaurant_id == Restaurant.id)
         .where(Table.qr_code_token == qr_code_token)
     )
-    result = await db.execute(query)
-    row = result.first()
+    if restaurant_filter is not None:
+        query = query.where(restaurant_filter)
+    row = (await db.execute(query)).first()
 
-    # Friendly fallback for development/manual browsing: allow 'table-4', 'table_4', 'table4', or '4'
-    if not row:
-        token_clean = (
-            qr_code_token.lower()
-            .replace("-", "")
-            .replace("_", "")
-            .replace(" ", "")
-        )
-        num_part = (
-            token_clean[5:] if token_clean.startswith("table") else token_clean
-        )
+    if not row and restaurant_filter is not None:
+        token_clean = qr_code_token.lower().replace("-", "").replace("_", "").replace(" ", "")
+        num_part = token_clean[5:] if token_clean.startswith("table") else token_clean
         if num_part.isdigit():
             fallback_query = (
                 select(Table, Restaurant)
                 .join(Restaurant, Table.restaurant_id == Restaurant.id)
-                .where(Table.table_number == int(num_part))
+                .where(Table.table_number == int(num_part), restaurant_filter)
             )
-            fallback_res = await db.execute(fallback_query)
-            row = fallback_res.first()
+            row = (await db.execute(fallback_query)).first()
 
     if not row:
         raise HTTPException(

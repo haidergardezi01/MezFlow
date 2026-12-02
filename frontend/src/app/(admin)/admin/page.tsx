@@ -1606,9 +1606,8 @@ export default function AdminDashboardPage() {
                   >
                     <option value="hot_kitchen">Hot Kitchen (Curries, Pastas)</option>
                     <option value="grill">Grill Station (BBQ, Burgers, Steaks)</option>
-                    <option value="fryer">Fryer Station (Wings, Fries)</option>
-                    <option value="drinks">Bar & Drinks (Shakes, Tea)</option>
-                    <option value="dessert">Bakery & Desserts</option>
+                    <option value="fry">Fry Station (Wings, Fries)</option>
+                    <option value="beverage">Beverage & Desserts (Shakes, Tea, Sweets)</option>
                   </select>
                 </div>
 

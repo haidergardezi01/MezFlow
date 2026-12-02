@@ -126,9 +126,50 @@ async def ws_menu_apiv1(websocket: WebSocket, restaurant_id: str):
 
 
 # =============================================================================
+# WEBSOCKET ACCESS CHECKS
+# =============================================================================
+async def _kds_socket_allowed(websocket: WebSocket, restaurant_id: str) -> bool:
+    """Kitchen feed: only signed-in staff of this restaurant (token in ?token=)."""
+    from fastapi.security import HTTPAuthorizationCredentials
+    from app.api.deps import get_current_user
+    from app.core.database import AsyncSessionLocal
+    from app.models.user import UserRole
+
+    token = websocket.query_params.get("token")
+    if not token:
+        return False
+    try:
+        async with AsyncSessionLocal() as db:
+            user = await get_current_user(HTTPAuthorizationCredentials(scheme="Bearer", credentials=token), db)
+    except Exception:
+        return False
+    return user.is_active and str(user.restaurant_id) == restaurant_id and user.role != UserRole.CUSTOMER
+
+
+async def _session_socket_allowed(websocket: WebSocket, session_id: str) -> bool:
+    """Table feed: only diners who joined this table session (?diner_id=)."""
+    from uuid import UUID
+    from sqlalchemy import select
+    from app.core.database import AsyncSessionLocal
+    from app.models.session import Diner
+
+    try:
+        diner_id = UUID(websocket.query_params.get("diner_id", ""))
+        sid = UUID(session_id)
+    except ValueError:
+        return False
+    async with AsyncSessionLocal() as db:
+        found = await db.execute(select(Diner.id).where(Diner.id == diner_id, Diner.session_id == sid))
+        return found.scalar_one_or_none() is not None
+
+
+# =============================================================================
 # COLLABORATIVE TABLE SESSION WEBSOCKET ENDPOINT
 # =============================================================================
 async def _handle_session_ws(websocket: WebSocket, session_id: str):
+    if not await _session_socket_allowed(websocket, session_id):
+        await websocket.close(code=4403)
+        return
     await session_connection_manager.connect(session_id, websocket)
     try:
         await websocket.send_text(
@@ -208,6 +249,9 @@ async def ws_session_apiv1(websocket: WebSocket, session_id: str):
 # KITCHEN DISPLAY SYSTEM (KDS) WEBSOCKET ENDPOINT
 # =============================================================================
 async def _handle_kds_ws(websocket: WebSocket, restaurant_id: str):
+    if not await _kds_socket_allowed(websocket, restaurant_id):
+        await websocket.close(code=4401)
+        return
     await kds_connection_manager.connect(restaurant_id, websocket)
     try:
         await websocket.send_text(
@@ -225,7 +269,10 @@ async def _handle_kds_ws(websocket: WebSocket, restaurant_id: str):
     redis_client = kds_connection_manager.get_redis()
     pubsub = redis_client.pubsub()
     channel = f"channel:kds:{restaurant_id}"
-    await pubsub.subscribe(channel)
+    try:
+        await pubsub.subscribe(channel)
+    except Exception as e:
+        logger.error(f"Redis subscribe failed for KDS: {e}")
 
     async def kds_redis_listener():
         try:

@@ -62,7 +62,8 @@ export function useKDSSocket(restaurantId: string | undefined) {
     if (!restaurantId || typeof window === "undefined") return;
 
     const wsBase = getWebSocketBaseUrl();
-    const wsUrl = `${wsBase}/ws/kds/${restaurantId}`;
+    const token = localStorage.getItem("mezflow_token") || "";
+    const wsUrl = `${wsBase}/ws/kds/${restaurantId}?token=${encodeURIComponent(token)}`;
 
     try {
       const ws = new WebSocket(wsUrl);

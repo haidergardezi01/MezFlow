@@ -52,13 +52,14 @@ def resolve_lan_ip() -> str:
 )
 async def lookup_table(
     qr_code_token: str,
+    restaurant: Optional[str] = None,
     db: AsyncSession = Depends(get_db),
 ):
     """
     Validates a physical tabletop QR code token and returns restaurant and table details.
     (FR-M2-01, NFR-15)
     """
-    return await lookup_table_by_token(db, qr_code_token)
+    return await lookup_table_by_token(db, qr_code_token, restaurant)
 
 
 # -----------------------------------------------------------------------------

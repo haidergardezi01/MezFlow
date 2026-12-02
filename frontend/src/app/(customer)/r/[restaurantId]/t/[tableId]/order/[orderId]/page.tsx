@@ -135,7 +135,8 @@ export default function OrderTrackingPage() {
     };
 
     try {
-      ws = new WebSocket(`${wsBase}/ws/sessions/${sessionId}`);
+      const dinerId = localStorage.getItem("mezflow_diner_id") || "";
+      ws = new WebSocket(`${wsBase}/ws/sessions/${sessionId}?diner_id=${encodeURIComponent(dinerId)}`);
 
       ws.onopen = () => {
         stopPollingFallback();

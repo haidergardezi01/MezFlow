@@ -96,7 +96,7 @@ export default function CustomerTablePage() {
       try {
         // 1. Resolve table QR token
         const tableRes = await apiClient.get<TableLookup>(
-          `/tables/lookup/${tableTokenOrId}`
+          `/tables/lookup/${encodeURIComponent(tableTokenOrId)}?restaurant=${encodeURIComponent(restaurantSlugOrId)}`
         );
         if (!isMounted) return;
         setTableInfo(tableRes.data);

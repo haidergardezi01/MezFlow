@@ -2,7 +2,9 @@ from datetime import datetime, timezone
 from decimal import Decimal
 from typing import List, Optional, Dict, Any
 from uuid import UUID
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+from app.core.stations import normalize_station
 
 
 # -----------------------------------------------------------------------------
@@ -90,6 +92,11 @@ class MenuItemBase(BaseModel):
     sort_order: int = 0
     structured_attributes: Optional[Dict[str, Any]] = None
 
+    @field_validator("kitchen_station", mode="before")
+    @classmethod
+    def _station(cls, v):
+        return normalize_station(v)
+
 
 class MenuItemCreate(MenuItemBase):
     category_id: UUID
@@ -109,6 +116,11 @@ class MenuItemUpdate(BaseModel):
     dietary_tags: Optional[List[str]] = None
     sort_order: Optional[int] = None
     structured_attributes: Optional[Dict[str, Any]] = None
+
+    @field_validator("kitchen_station", mode="before")
+    @classmethod
+    def _station(cls, v):
+        return None if v is None else normalize_station(v)
 
 
 class MenuItemResponse(MenuItemBase):

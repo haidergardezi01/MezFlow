@@ -422,6 +422,19 @@ class KDSService:
         previous_status = OrderStatus(latest_history.previous_status)
         current_status = order.status
 
+        # Only a forward bump that is still the latest change can be undone; a recall
+        # cannot be recalled again, and cancelled orders stay cancelled.
+        if (
+            latest_history.new_status != current_status.value
+            or current_status not in VALID_TRANSITIONS.get(previous_status, [])
+            or current_status == OrderStatus.CANCELLED
+            or previous_status == OrderStatus.READY and current_status == OrderStatus.PREPARING
+        ):
+            raise HTTPException(
+                status_code=400,
+                detail="Only the last bump can be undone.",
+            )
+
         # Revert status
         order.status = previous_status
 
@@ -531,13 +544,14 @@ class KDSService:
 
         all_ready = all(i.status == "READY" for i in all_items)
         if all_ready and order.status in (OrderStatus.NEW, OrderStatus.CONFIRMED, OrderStatus.PREPARING):
+            auto_prev = order.status.value
             order.status = OrderStatus.READY
             order.ready_at = now
 
             history = OrderStatusHistory(
                 order_id=order.id,
                 changed_by_user_id=user.id,
-                previous_status="PREPARING",
+                previous_status=auto_prev,
                 new_status="READY",
                 notes="Auto-bumped to READY: all items marked prepared",
             )
@@ -549,7 +563,7 @@ class KDSService:
                     "event": "ORDER_BUMPED",
                     "order_id": str(order.id),
                     "order_number": order.order_number,
-                    "previous_status": "PREPARING",
+                    "previous_status": auto_prev,
                     "new_status": "READY",
                     "bumped_by": user.email,
                     "updated_at": now.isoformat(),
@@ -563,7 +577,7 @@ class KDSService:
                         "event": "ORDER_STATUS_CHANGED",
                         "order_id": str(order.id),
                         "order_number": order.order_number,
-                        "previous_status": "PREPARING",
+                        "previous_status": auto_prev,
                         "new_status": "READY",
                         "updated_at": now.isoformat(),
                     },

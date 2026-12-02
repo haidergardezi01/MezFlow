@@ -178,6 +178,7 @@ async def add_item_to_cart(
         db=db,
         item_id=item_id,
         selected_modifier_option_ids=selected_modifier_option_ids,
+        restaurant_id=session.restaurant_id,
     )
 
     # 4. Check for Identical Existing Item for this Diner (Deduplication)

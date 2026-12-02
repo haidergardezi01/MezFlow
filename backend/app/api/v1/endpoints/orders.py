@@ -45,5 +45,5 @@ async def change_order_status(
         db=db,
         order_id=order_id,
         new_status_str=data.status,
-        restaurant_id=current_user.restaurant_id,
+        user=current_user,
     )

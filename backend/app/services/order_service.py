@@ -19,6 +19,15 @@ from app.schemas.order import (
 from app.services.realtime import session_connection_manager
 
 
+async def _release_submit_lock(db: AsyncSession, session_id: UUID) -> None:
+    await db.execute(
+        update(TableSession)
+        .where(TableSession.id == session_id, TableSession.status == SessionStatus.SUBMITTING)
+        .values(status=SessionStatus.ACTIVE)
+    )
+    await db.commit()
+
+
 async def submit_table_order(
     db: AsyncSession,
     session_id: UUID,
@@ -67,7 +76,13 @@ async def submit_table_order(
 
     diner_res = await db.execute(select(Diner).where(Diner.id == placed_by_diner_id))
     placing_diner = diner_res.scalar_one_or_none()
-    placing_diner_name = placing_diner.display_name if placing_diner else "Guest"
+    if not placing_diner or placing_diner.session_id != session_id:
+        await _release_submit_lock(db, session_id)
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only diners who joined this table can place its order.",
+        )
+    placing_diner_name = placing_diner.display_name
 
     # 3. Load Cart Items with Modifiers
     cart_query = (
@@ -76,7 +91,7 @@ async def submit_table_order(
         .options(
             selectinload(CartItem.item),
             selectinload(CartItem.diner),
-            selectinload(CartItem.modifiers),
+            selectinload(CartItem.modifiers).selectinload(CartItemModifier.modifier_option),
         )
     )
     cart_res = await db.execute(cart_query)
@@ -95,6 +110,24 @@ async def submit_table_order(
             detail="Cannot submit an empty cart. Please add dishes first.",
         )
 
+    # 3b. Re-check every line against the live menu: the cart may be minutes old.
+    problems: List[str] = []
+    for ci in cart_items:
+        if ci.item.restaurant_id != restaurant.id:
+            problems.append(f"{ci.item.name} is not on this restaurant's menu")
+        elif not ci.item.is_available:
+            problems.append(f"{ci.item.name} is sold out")
+        for m in ci.modifiers:
+            opt = m.modifier_option
+            if opt is None or not opt.is_available:
+                problems.append(f"{m.option_name_cached or 'An option'} for {ci.item.name} is no longer available")
+    if problems:
+        await _release_submit_lock(db, session_id)
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Please update your cart: " + "; ".join(problems) + ".",
+        )
+
     # 4. Generate Daily Sequential Order Number (e.g. ORD-042)
     daily_num_query = select(func.coalesce(func.max(Order.order_number), 0)).where(
         Order.restaurant_id == restaurant.id,
@@ -111,7 +144,8 @@ async def submit_table_order(
 
     for ci in cart_items:
         base_price = Decimal(str(ci.item.price))
-        mods_delta = sum((Decimal(str(m.price_delta_cached)) for m in ci.modifiers), Decimal("0.00"))
+        # Current option prices from the menu, never the values cached when the item was added
+        mods_delta = sum((Decimal(str(m.modifier_option.price_delta)) for m in ci.modifiers), Decimal("0.00"))
         unit_price = max(Decimal("0.00"), base_price + mods_delta)
         total_price = unit_price * ci.quantity
         subtotal += total_price
@@ -135,6 +169,8 @@ async def submit_table_order(
         placed_by_diner_id=placed_by_diner_id,
         notes=notes.strip() if notes else None,
         placed_at=datetime.now(timezone.utc),
+        # The slowest dish sets the kitchen's target for the whole ticket
+        target_prep_minutes=max((ci.item.expected_prep_minutes or 15) for ci in cart_items),
     )
     db.add(order)
     await db.flush()
@@ -163,8 +199,8 @@ async def submit_table_order(
             oim = OrderItemModifier(
                 order_item_id=oi.id,
                 modifier_option_id=cim.modifier_option_id,
-                option_name=cim.option_name_cached or "Option",
-                price_delta=cim.price_delta_cached,
+                option_name=cim.modifier_option.name,
+                price_delta=cim.modifier_option.price_delta,
             )
             db.add(oim)
             created_mods.append(oim)
@@ -416,43 +452,14 @@ async def update_order_status(
     db: AsyncSession,
     order_id: UUID,
     new_status_str: str,
-    restaurant_id: Optional[UUID] = None,
+    user,
 ) -> OrderResponse:
-    """Updates order status and broadcasts ORDER_STATUS_CHANGED to table and KDS."""
-    query = select(Order).where(Order.id == order_id)
-    if restaurant_id:
-        query = query.where(Order.restaurant_id == restaurant_id)
+    """Moves an order to a new status through the same state machine as the KDS bump.
 
-    res = await db.execute(query)
-    order = res.scalar_one_or_none()
-    if not order:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Order not found.")
+    Invalid jumps (e.g. NEW -> DISPATCHED) are rejected, and the change gets a history row,
+    timestamps, an audit entry and a broadcast to the KDS and the table.
+    """
+    from app.services.kds_service import KDSService
 
-    try:
-        new_status = OrderStatus(new_status_str.upper())
-    except ValueError:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Invalid order status '{new_status_str}'. Allowed: {[s.value for s in OrderStatus]}",
-        )
-
-    prev_status = order.status.value
-    order.status = new_status
-    await db.commit()
-
-    # Broadcast to session if active
-    if order.session_id:
-        await session_connection_manager.publish_event(
-            session_id=order.session_id,
-            event_data={
-                "event": "ORDER_STATUS_CHANGED",
-                "order_id": str(order.id),
-                "order_number": order.order_number,
-                "display_number": order.display_number,
-                "previous_status": prev_status,
-                "new_status": new_status.value,
-                "updated_at": datetime.now(timezone.utc).isoformat(),
-            },
-        )
-
+    await KDSService.bump_order(db, order_id, user, target_status_str=new_status_str)
     return await get_order_detail(db, order_id)
