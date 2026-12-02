@@ -379,6 +379,11 @@ async def get_session_orders(
                 placed_by_diner_name=diner.display_name if diner else "Guest",
                 notes=order.notes,
                 placed_at=order.placed_at,
+                confirmed_at=order.confirmed_at,
+                preparing_started_at=order.preparing_started_at,
+                ready_at=order.ready_at,
+                dispatched_at=order.dispatched_at,
+                target_prep_minutes=order.target_prep_minutes,
                 items=item_resps,
                 currency=restaurant.currency,
             )
@@ -451,9 +456,26 @@ async def get_order_detail(
         placed_by_diner_name=diner.display_name if diner else "Guest",
         notes=order.notes,
         placed_at=order.placed_at,
+        confirmed_at=order.confirmed_at,
+        preparing_started_at=order.preparing_started_at,
+        ready_at=order.ready_at,
+        dispatched_at=order.dispatched_at,
+        target_prep_minutes=order.target_prep_minutes,
+        cancel_reason=await _cancel_reason(db, order),
         items=item_resps,
         currency=restaurant.currency,
     )
+
+
+async def _cancel_reason(db: AsyncSession, order: Order) -> Optional[str]:
+    if order.status != OrderStatus.CANCELLED:
+        return None
+    from app.models.order import OrderStatusHistory
+    return (await db.execute(
+        select(OrderStatusHistory.notes)
+        .where(OrderStatusHistory.order_id == order.id, OrderStatusHistory.new_status == OrderStatus.CANCELLED.value)
+        .order_by(OrderStatusHistory.created_at.desc()).limit(1)
+    )).scalar_one_or_none()
 
 
 async def update_order_status(

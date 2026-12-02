@@ -38,6 +38,7 @@ interface KDSState {
   fetchSummary: () => Promise<void>;
   bumpOrder: (orderId: string, targetStatus?: string) => Promise<void>;
   recallOrder: (orderId: string, reason?: string) => Promise<void>;
+  cancelOrder: (orderId: string, reason: string) => Promise<void>;
   updateItemStatus: (
     orderId: string,
     itemId: string,
@@ -104,6 +105,13 @@ export const useKDSStore = create<KDSState>((set, get) => ({
     } catch {
       // Summary error silently logged
     }
+  },
+
+  cancelOrder: async (orderId, reason) => {
+    // Errors propagate so the card can show them next to the reason box
+    await apiClient.post(`/kds/orders/${orderId}/cancel`, { reason });
+    set({ orders: get().orders.filter((o) => o.id !== orderId) });
+    get().fetchSummary();
   },
 
   bumpOrder: async (orderId, targetStatus) => {

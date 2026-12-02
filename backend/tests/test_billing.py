@@ -65,7 +65,7 @@ async def _seated_table_with_order(client, qty=2, serve=True):
     assert order.status_code == 201, order.text
     if serve:
         kh = await _hdr(client, "kitchen@mezflow.com", "kitchen123")
-        for _ in range(3):  # NEW -> PREPARING -> READY -> DISPATCHED
+        for _ in range(4):  # NEW -> CONFIRMED -> PREPARING -> READY -> DISPATCHED
             assert (await client.patch(f"{API}/kds/orders/{order.json()['id']}/bump", headers=kh, json={})).status_code == 200
     return token, table_id, sid, did
 

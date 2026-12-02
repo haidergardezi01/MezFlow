@@ -155,7 +155,16 @@ async def test_kds_bump_to_preparing_and_ready(
     """TEST-M4-03 & TEST-M4-04: Single-tap bump transitions order through state machine."""
     order_id = str(seeded_test_order.id)
 
-    # 1. First bump: NEW -> PREPARING
+    # 0. Kitchen accepts the ticket: NEW -> CONFIRMED
+    res0 = await client.patch(
+        f"/api/v1/kds/orders/{order_id}/bump",
+        json={},
+        headers={"Authorization": f"Bearer {kitchen_staff_token}"},
+    )
+    assert res0.status_code == 200
+    assert res0.json()["status"] == "CONFIRMED"
+
+    # 1. CONFIRMED -> PREPARING
     res1 = await client.patch(
         f"/api/v1/kds/orders/{order_id}/bump",
         json={},
@@ -219,14 +228,14 @@ async def test_kds_recall_action(
     """TEST-M4-06: 60-second recall reverts an accidental bump."""
     order_id = str(seeded_test_order.id)
 
-    # Bump to PREPARING
+    # Accept the ticket (NEW -> CONFIRMED)
     bump_res = await client.patch(
         f"/api/v1/kds/orders/{order_id}/bump",
         json={},
         headers={"Authorization": f"Bearer {kitchen_staff_token}"},
     )
     assert bump_res.status_code == 200
-    assert bump_res.json()["status"] == "PREPARING"
+    assert bump_res.json()["status"] == "CONFIRMED"
 
     # Immediately recall back
     recall_res = await client.post(

@@ -24,6 +24,12 @@ export function BumpBar({ status, onBump }: BumpBarProps) {
   const getButtonConfig = () => {
     switch (status) {
       case "NEW":
+        return {
+          label: "ACCEPT ORDER",
+          color:
+            "bg-slate-200 hover:bg-white active:bg-slate-300 text-slate-950 shadow-slate-200/20",
+          icon: Check,
+        };
       case "CONFIRMED":
         return {
           label: "START PREPARING",

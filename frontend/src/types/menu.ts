@@ -230,6 +230,12 @@ export interface Order {
   placed_by_diner_name?: string | null;
   notes?: string | null;
   placed_at: string;
+  confirmed_at?: string | null;
+  preparing_started_at?: string | null;
+  ready_at?: string | null;
+  dispatched_at?: string | null;
+  target_prep_minutes?: number | null;
+  cancel_reason?: string | null;
   items: OrderItem[];
   currency: string;
 }

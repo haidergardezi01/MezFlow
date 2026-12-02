@@ -298,7 +298,9 @@ class KDSService:
                     detail=f"Invalid target status '{target_status_str}'",
                 )
         else:
-            if order.status in (OrderStatus.NEW, OrderStatus.CONFIRMED):
+            if order.status == OrderStatus.NEW:
+                target_status = OrderStatus.CONFIRMED  # kitchen accepts the ticket
+            elif order.status == OrderStatus.CONFIRMED:
                 target_status = OrderStatus.PREPARING
             elif order.status == OrderStatus.PREPARING:
                 target_status = OrderStatus.READY
@@ -391,6 +393,35 @@ class KDSService:
                 },
             )
 
+        return order
+
+    @staticmethod
+    async def cancel_order(db: AsyncSession, order_id: UUID, user: User, reason: str) -> Order:
+        """Kitchen or manager cancels a ticket that is not ready yet; the table sees the reason."""
+        order = (await db.execute(
+            select(Order).where(Order.id == order_id).options(selectinload(Order.items))
+        )).scalar_one_or_none()
+        if not order or (order.restaurant_id != user.restaurant_id):
+            raise HTTPException(status_code=404, detail="Order not found")
+        if order.status not in (OrderStatus.NEW, OrderStatus.CONFIRMED, OrderStatus.PREPARING):
+            raise HTTPException(status_code=400, detail="Only an order that is not ready yet can be cancelled.")
+        prev = order.status
+        order.status = OrderStatus.CANCELLED
+        now = get_utc_now()
+        reason = reason.strip()
+        db.add(OrderStatusHistory(order_id=order.id, changed_by_user_id=user.id, previous_status=prev.value,
+                                  new_status=OrderStatus.CANCELLED.value, notes=reason))
+        db.add(AuditLog(restaurant_id=order.restaurant_id, user_id=user.id, action="ORDER_CANCELLED",
+                        resource_type="order", resource_id=str(order.id),
+                        details={"order_number": order.display_number, "from": prev.value, "reason": reason}))
+        await db.commit()
+        await db.refresh(order)
+        event = {"event": "ORDER_STATUS_CHANGED", "order_id": str(order.id), "order_number": order.order_number,
+                 "display_number": order.display_number, "previous_status": prev.value,
+                 "new_status": OrderStatus.CANCELLED.value, "reason": reason, "updated_at": now.isoformat()}
+        await kds_connection_manager.publish_event(order.restaurant_id, {**event, "event": "ORDER_BUMPED"})
+        if order.session_id:
+            await session_connection_manager.publish_event(order.session_id, event)
         return order
 
     @staticmethod

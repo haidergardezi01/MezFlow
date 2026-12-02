@@ -46,6 +46,7 @@ export default function KDSPage() {
     fetchSummary,
     bumpOrder,
     recallOrder,
+    cancelOrder,
     updateItemStatus,
   } = useKDSStore();
 
@@ -157,6 +158,7 @@ export default function KDSPage() {
                 key={order.id}
                 order={order}
                 onBump={bumpOrder}
+                onCancel={cancelOrder}
                 onToggleItemStatus={async (orderId, itemId, currentStatus) => {
                   await updateItemStatus(orderId, itemId, currentStatus);
                 }}

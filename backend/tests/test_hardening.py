@@ -178,7 +178,7 @@ async def test_status_patch_follows_state_machine(client: AsyncClient):
     oid = await _fresh_order(client)
     # Old bug: NEW could jump straight to DISPATCHED
     assert (await client.patch(f"/api/v1/orders/{oid}/status", json={"status": "DISPATCHED"}, headers=hdr)).status_code == 400
-    for step in ("PREPARING", "READY", "DISPATCHED"):
+    for step in ("CONFIRMED", "PREPARING", "READY", "DISPATCHED"):
         res = await client.patch(f"/api/v1/orders/{oid}/status", json={"status": step}, headers=hdr)
         assert res.status_code == 200, res.text
         assert res.json()["status"] == step
@@ -197,8 +197,8 @@ async def test_other_restaurant_cannot_move_order(client: AsyncClient):
 async def test_recall_undoes_only_the_last_bump(client: AsyncClient):
     hdr = await _login(client, "kitchen@mezflow.com", "kitchen123")
     oid = await _fresh_order(client)
-    assert (await client.patch(f"/api/v1/kds/orders/{oid}/bump", json={}, headers=hdr)).status_code == 200
-    assert (await client.patch(f"/api/v1/kds/orders/{oid}/bump", json={}, headers=hdr)).status_code == 200  # READY
+    for _ in range(3):  # NEW -> CONFIRMED -> PREPARING -> READY
+        assert (await client.patch(f"/api/v1/kds/orders/{oid}/bump", json={}, headers=hdr)).status_code == 200
     first = await client.post(f"/api/v1/kds/orders/{oid}/recall", json={}, headers=hdr)
     assert first.status_code == 200, first.text
     async with TestSessionLocal() as s:
@@ -292,9 +292,68 @@ async def test_cart_is_frozen_after_the_bill_is_paid(client: AsyncClient):
     await _add(client, sid, did, dish_id)
     oid = (await _submit(client, sid, did)).json()["id"]
     kh = await _login(client, "kitchen@mezflow.com", "kitchen123")
-    for _ in range(3):
+    for _ in range(4):
         await client.patch(f"/api/v1/kds/orders/{oid}/bump", headers=kh, json={})
     mh = await _login(client, "manager@mezflow.com", "manager123")
     assert (await client.post(f"/api/v1/billing/sessions/{sid}/pay", headers=mh, json={"method": "card"})).status_code == 200
     assert (await _add(client, sid, did, dish_id)).status_code == 400
     assert (await client.delete(f"/api/v1/sessions/{sid}/cart", headers={"X-Diner-ID": did})).status_code == 400
+
+
+# --- Module 5: lifecycle timestamps and cancelling --------------------------------
+
+@pytest.mark.asyncio
+async def test_order_shows_each_step_time(client: AsyncClient):
+    hdr = await _login(client, "kitchen@mezflow.com", "kitchen123")
+    token, _ = await _new_table()
+    dish_id, _ = await _new_dish(prep=12)
+    sid, did = await _join(client, token)
+    await _add(client, sid, did, dish_id)
+    oid = (await _submit(client, sid, did)).json()["id"]
+    dh = {"X-Diner-ID": did}
+    o = (await client.get(f"/api/v1/orders/{oid}", headers=dh)).json()
+    assert o["status"] == "NEW" and o["confirmed_at"] is None and o["target_prep_minutes"] == 12
+    for expected in ("CONFIRMED", "PREPARING", "READY", "DISPATCHED"):
+        assert (await client.patch(f"/api/v1/kds/orders/{oid}/bump", json={}, headers=hdr)).json()["status"] == expected
+    o = (await client.get(f"/api/v1/orders/{oid}", headers=dh)).json()
+    times = [o["placed_at"], o["confirmed_at"], o["preparing_started_at"], o["ready_at"], o["dispatched_at"]]
+    assert all(times) and times == sorted(times)
+
+
+@pytest.mark.asyncio
+async def test_kitchen_cancels_with_reason_and_bill_ignores_it(client: AsyncClient):
+    hdr = await _login(client, "kitchen@mezflow.com", "kitchen123")
+    token, _ = await _new_table()
+    dish_id, _ = await _new_dish(price="700.00")
+    sid, did = await _join(client, token)
+    await _add(client, sid, did, dish_id)
+    oid = (await _submit(client, sid, did)).json()["id"]
+    assert (await client.post(f"/api/v1/kds/orders/{oid}/cancel", json={"reason": "x"}, headers=hdr)).status_code == 422
+    res = await client.post(f"/api/v1/kds/orders/{oid}/cancel", json={"reason": "Out of chicken today"}, headers=hdr)
+    assert res.status_code == 200 and res.json()["status"] == "CANCELLED"
+    o = (await client.get(f"/api/v1/orders/{oid}", headers={"X-Diner-ID": did})).json()
+    assert o["status"] == "CANCELLED" and o["cancel_reason"] == "Out of chicken today"
+    # Gone from the kitchen queue, cannot be bumped, recalled or cancelled again
+    active = (await client.get("/api/v1/kds/orders/active", headers=hdr)).json()
+    assert all(x["id"] != oid for x in active)
+    assert (await client.patch(f"/api/v1/kds/orders/{oid}/bump", json={}, headers=hdr)).status_code == 400
+    assert (await client.post(f"/api/v1/kds/orders/{oid}/recall", json={}, headers=hdr)).status_code == 400
+    assert (await client.post(f"/api/v1/kds/orders/{oid}/cancel", json={"reason": "again please"}, headers=hdr)).status_code == 400
+    bill = (await client.get(f"/api/v1/sessions/{sid}/bill", headers={"X-Diner-ID": did})).json()
+    assert bill["lines"] == [] and Decimal(bill["total"]) == 0
+    # Another restaurant cannot cancel
+    other = await _login(client, "manager-b@mezflow.com", "manager123")
+    sid2, did2 = await _join(client, (await _new_table())[0])
+    await _add(client, sid2, did2, dish_id)
+    oid2 = (await _submit(client, sid2, did2)).json()["id"]
+    assert (await client.post(f"/api/v1/kds/orders/{oid2}/cancel", json={"reason": "not mine"}, headers=other)).status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_ready_order_cannot_be_cancelled(client: AsyncClient):
+    hdr = await _login(client, "kitchen@mezflow.com", "kitchen123")
+    oid = await _fresh_order(client)
+    for _ in range(3):
+        await client.patch(f"/api/v1/kds/orders/{oid}/bump", json={}, headers=hdr)
+    res = await client.post(f"/api/v1/kds/orders/{oid}/cancel", json={"reason": "too late now"}, headers=hdr)
+    assert res.status_code == 400

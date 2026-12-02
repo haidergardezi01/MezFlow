@@ -12,6 +12,7 @@ from app.schemas.kds import (
     BumpOrderRequest,
     ItemStatusUpdateRequest,
     RecallOrderRequest,
+    CancelOrderRequest,
     KDSItemResponse,
 )
 from app.services.kds_service import KDSService
@@ -88,6 +89,18 @@ async def bump_kds_order(
         "status": order.status.value,
         "message": f"Order bumped to {order.status.value}",
     }
+
+
+@router.post("/orders/{order_id}/cancel")
+async def cancel_kds_order(
+    order_id: UUID,
+    payload: CancelOrderRequest,
+    current_user: User = Depends(require_roles(KDS_ROLES)),
+    db: AsyncSession = Depends(get_db),
+):
+    """Cancel a ticket that has not been plated yet, with a reason the table can read."""
+    order = await KDSService.cancel_order(db=db, order_id=order_id, user=current_user, reason=payload.reason)
+    return {"success": True, "order_id": str(order.id), "display_number": order.display_number, "status": order.status.value}
 
 
 @router.post("/orders/{order_id}/recall")

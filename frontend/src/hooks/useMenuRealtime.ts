@@ -85,7 +85,11 @@ export function useMenuRealtime(
       ws.onmessage = (evt) => {
         if (evt.data === "pong") return;
         try {
-          const data: RealtimeMenuEvent = JSON.parse(evt.data);
+          const data: any = JSON.parse(evt.data);
+          if (data.event === "RELAY") {
+            if (!data.shared) startPolling();
+            return;
+          }
           setLastEvent(data);
           if (onEvent) {
             onEvent(data);

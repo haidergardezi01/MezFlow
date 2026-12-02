@@ -264,7 +264,18 @@ export function useTableSession(
         }, 25000);
       };
 
-      ws.onmessage = handleMessage;
+      ws.onmessage = (evt) => {
+        try {
+          const data = JSON.parse(evt.data);
+          if (data.event === "RELAY") {
+            if (!data.shared) startPolling(); // no cross-server relay: poll alongside the socket
+            return;
+          }
+        } catch {
+          // not JSON; handled below
+        }
+        handleMessage(evt);
+      };
 
       ws.onclose = () => {
         setIsConnected(false);

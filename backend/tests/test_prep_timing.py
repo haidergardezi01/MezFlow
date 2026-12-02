@@ -58,7 +58,7 @@ def test_waiting_ticket_counts_from_placement_and_ready_ticket_stops():
 
 async def _seed(status, prep_ago, target):
     async with TestSessionLocal() as s:
-        num = 5000 + uuid.uuid4().int % 4000
+        num = 20000 + uuid.uuid4().int % 900000  # far from other tests' table numbers
         table = Table(restaurant_id=DEMO_RESTAURANT_A_ID, table_number=num, name=f"T{num}",
                       qr_code_token=f"pt_{uuid.uuid4().hex[:10]}", capacity=2, status=TableStatus.OCCUPIED)
         s.add(table)

@@ -70,15 +70,16 @@ class MenuConnectionManager:
     async def publish_event(self, restaurant_id: UUID | str, event_data: dict):
         """Publishes event to Redis PubSub channel and dispatches locally."""
         rest_id_str = str(restaurant_id)
-        await self.broadcast_to_local(rest_id_str, event_data)
-
         try:
             r = self.get_redis()
             channel = f"channel:menu:{rest_id_str}"
             payload_str = json.dumps(event_data, cls=MezFlowJsonEncoder)
             await r.publish(channel, payload_str)
+            return  # Redis delivers to every socket (this worker's too), so no local copy: no duplicates
         except Exception as e:
-            logger.error(f"Failed to publish event to Redis: {e}")
+            logger.warning(f"Failed to publish event to Redis: {e}")
+        # No Redis: deliver straight to the sockets on this worker
+        await self.broadcast_to_local(rest_id_str, event_data)
 
 
 class SessionConnectionManager:
@@ -130,15 +131,16 @@ class SessionConnectionManager:
     async def publish_event(self, session_id: UUID | str, event_data: dict):
         """Dispatches event locally and publishes to Redis PubSub for all session participants."""
         sess_id_str = str(session_id)
-        await self.broadcast_to_local(sess_id_str, event_data)
-
         try:
             r = self.get_redis()
             channel = f"channel:session:{sess_id_str}"
             payload_str = json.dumps(event_data, cls=MezFlowJsonEncoder)
             await r.publish(channel, payload_str)
+            return  # Redis delivers to every socket (this worker's too), so no local copy: no duplicates
         except Exception as e:
-            logger.error(f"Failed to publish session event to Redis: {e}")
+            logger.warning(f"Failed to publish session event to Redis: {e}")
+        # No Redis: deliver straight to the sockets on this worker
+        await self.broadcast_to_local(sess_id_str, event_data)
 
     async def publish_kds_order(self, restaurant_id: UUID | str, order_data: dict):
         """Dispatches order event to Kitchen Display System (M4 KDS bridge)."""
@@ -194,16 +196,17 @@ class KDSConnectionManager:
     async def publish_event(self, restaurant_id: UUID | str, event_data: dict):
         """Dispatches event locally and publishes to Redis Pub/Sub for all KDS screens."""
         rest_id_str = str(restaurant_id)
-        await self.broadcast_to_local(rest_id_str, event_data)
-
         try:
             r = self.get_redis()
             channel = f"channel:kds:{rest_id_str}"
             payload_str = json.dumps(event_data, cls=MezFlowJsonEncoder)
             await r.publish(channel, payload_str)
+            return  # Redis delivers to every socket (this worker's too), so no local copy: no duplicates
             logger.info(f"Dispatched KDS event {event_data.get('event')} to {channel}")
         except Exception as e:
-            logger.error(f"Failed to publish KDS event to Redis: {e}")
+            logger.warning(f"Failed to publish KDS event to Redis: {e}")
+        # No Redis: deliver straight to the sockets on this worker
+        await self.broadcast_to_local(rest_id_str, event_data)
 
 
 menu_connection_manager = MenuConnectionManager()

@@ -67,10 +67,18 @@ async def _handle_menu_ws(websocket: WebSocket, restaurant_id: str):
     redis = menu_connection_manager.get_redis()
     pubsub = redis.pubsub()
     channel = f"channel:menu:{restaurant_id}"
+    redis_ok = True
     try:
         await pubsub.subscribe(channel)
     except Exception as e:
         logger.error(f"Redis subscribe failed for menu: {e}")
+        redis_ok = False
+    try:
+        # Tell the screen whether events from other server instances will reach it (needs Redis);
+        # if not, it keeps a background poll running even while this socket is open.
+        await websocket.send_text(json.dumps({"event": "RELAY", "shared": redis_ok}))
+    except Exception:
+        pass
 
     async def redis_listener():
         try:
@@ -96,12 +104,13 @@ async def _handle_menu_ws(websocket: WebSocket, restaurant_id: str):
         except Exception as e:
             logger.debug(f"Menu client listener ended: {e}")
 
-    listener_task = asyncio.create_task(redis_listener())
+    # Without Redis there is nothing to listen to; keep the socket open for direct (same-worker) pushes
+    listener_task = asyncio.create_task(redis_listener()) if redis_ok else None
     client_task = asyncio.create_task(client_listener())
 
     try:
         done, pending = await asyncio.wait(
-            [listener_task, client_task],
+            [t for t in (listener_task, client_task) if t],
             return_when=asyncio.FIRST_COMPLETED,
         )
         for t in pending:
@@ -187,10 +196,18 @@ async def _handle_session_ws(websocket: WebSocket, session_id: str):
     redis = session_connection_manager.get_redis()
     pubsub = redis.pubsub()
     channel = f"channel:session:{session_id}"
+    redis_ok = True
     try:
         await pubsub.subscribe(channel)
     except Exception as e:
         logger.error(f"Redis subscribe failed for session: {e}")
+        redis_ok = False
+    try:
+        # Tell the screen whether events from other server instances will reach it (needs Redis);
+        # if not, it keeps a background poll running even while this socket is open.
+        await websocket.send_text(json.dumps({"event": "RELAY", "shared": redis_ok}))
+    except Exception:
+        pass
 
     async def session_redis_listener():
         try:
@@ -216,12 +233,13 @@ async def _handle_session_ws(websocket: WebSocket, session_id: str):
         except Exception as e:
             logger.debug(f"Session client listener ended: {e}")
 
-    listener_task = asyncio.create_task(session_redis_listener())
+    # Without Redis there is nothing to listen to; keep the socket open for direct (same-worker) pushes
+    listener_task = asyncio.create_task(session_redis_listener()) if redis_ok else None
     client_task = asyncio.create_task(session_client_listener())
 
     try:
         done, pending = await asyncio.wait(
-            [listener_task, client_task],
+            [t for t in (listener_task, client_task) if t],
             return_when=asyncio.FIRST_COMPLETED,
         )
         for t in pending:
@@ -269,10 +287,18 @@ async def _handle_kds_ws(websocket: WebSocket, restaurant_id: str):
     redis_client = kds_connection_manager.get_redis()
     pubsub = redis_client.pubsub()
     channel = f"channel:kds:{restaurant_id}"
+    redis_ok = True
     try:
         await pubsub.subscribe(channel)
     except Exception as e:
         logger.error(f"Redis subscribe failed for KDS: {e}")
+        redis_ok = False
+    try:
+        # Tell the screen whether events from other server instances will reach it (needs Redis);
+        # if not, it keeps a background poll running even while this socket is open.
+        await websocket.send_text(json.dumps({"event": "RELAY", "shared": redis_ok}))
+    except Exception:
+        pass
 
     async def kds_redis_listener():
         try:
@@ -295,12 +321,13 @@ async def _handle_kds_ws(websocket: WebSocket, restaurant_id: str):
         except Exception as e:
             logger.debug(f"KDS client listener ended: {e}")
 
-    listener_task = asyncio.create_task(kds_redis_listener())
+    # Without Redis there is nothing to listen to; keep the socket open for direct (same-worker) pushes
+    listener_task = asyncio.create_task(kds_redis_listener()) if redis_ok else None
     client_task = asyncio.create_task(kds_client_listener())
 
     try:
         done, pending = await asyncio.wait(
-            [listener_task, client_task],
+            [t for t in (listener_task, client_task) if t],
             return_when=asyncio.FIRST_COMPLETED,
         )
         for t in pending:

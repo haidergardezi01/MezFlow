@@ -72,6 +72,11 @@ export function useKDSSocket(restaurantId: string | undefined) {
       ws.onopen = () => {
         setIsConnected(true);
         stopPolling();
+        // After a reconnect, re-read the queue so tickets sent while offline appear
+        if (retryCountRef.current > 0) {
+          fetchActiveOrders(true);
+          fetchSummary();
+        }
         retryCountRef.current = 0;
 
         // 15-second heartbeat ping
@@ -86,6 +91,10 @@ export function useKDSSocket(restaurantId: string | undefined) {
         if (evt.data === "pong") return;
         try {
           const data = JSON.parse(evt.data);
+          if (data.event === "RELAY") {
+            if (!data.shared) startPolling(); // no cross-server relay: keep polling alongside the socket
+            return;
+          }
           handleRealtimeKdsEvent(data);
           // Sync order count tracker
           prevOrderCountRef.current = useKDSStore.getState().orders.length;
@@ -124,7 +133,7 @@ export function useKDSSocket(restaurantId: string | undefined) {
         connect();
       }, backoffMs);
     }
-  }, [restaurantId, handleRealtimeKdsEvent, startPolling, stopPolling]);
+  }, [restaurantId, handleRealtimeKdsEvent, startPolling, stopPolling, fetchActiveOrders, fetchSummary]);
 
   useEffect(() => {
     connect();

@@ -108,78 +108,76 @@ export default function OrderTrackingPage() {
     fetchOrder(true);
   }, [fetchOrder]);
 
-  // Connect WebSocket to table session with automatic 3s REST polling fallback
+  // Live updates: WebSocket to the table session, reconnecting with backoff; on every
+  // (re)connect and every status event the order is re-read so nothing is missed. While the
+  // socket is down the page polls every 3 s.
+  const isFinal = order?.status === "DISPATCHED" || order?.status === "CANCELLED";
   useEffect(() => {
-    if (!order?.session_id || typeof window === "undefined") return;
+    if (!order?.session_id || typeof window === "undefined" || isFinal) return;
 
     const sessionId = order.session_id;
-    const wsBase = getWebSocketBaseUrl();
-
     let ws: WebSocket | null = null;
-    let pingInterval: NodeJS.Timeout | null = null;
-    let pollInterval: NodeJS.Timeout | null = null;
+    let pingInterval: ReturnType<typeof setInterval> | null = null;
+    let pollInterval: ReturnType<typeof setInterval> | null = null;
+    let retryTimer: ReturnType<typeof setTimeout> | null = null;
+    let attempts = 0;
+    let stopped = false;
 
-    const startPollingFallback = () => {
-      if (!pollInterval) {
-        pollInterval = setInterval(() => {
-          fetchOrder(false);
-        }, 3000);
-      }
+    const startPolling = () => {
+      if (!pollInterval) pollInterval = setInterval(() => fetchOrder(false), 3000);
+    };
+    const stopPolling = () => {
+      if (pollInterval) clearInterval(pollInterval);
+      pollInterval = null;
     };
 
-    const stopPollingFallback = () => {
-      if (pollInterval) {
-        clearInterval(pollInterval);
-        pollInterval = null;
-      }
-    };
-
-    try {
+    const connect = () => {
+      if (stopped) return;
       const dinerId = localStorage.getItem("mezflow_diner_id") || "";
-      ws = new WebSocket(`${wsBase}/ws/sessions/${sessionId}?diner_id=${encodeURIComponent(dinerId)}`);
-
+      try {
+        ws = new WebSocket(`${getWebSocketBaseUrl()}/ws/sessions/${sessionId}?diner_id=${encodeURIComponent(dinerId)}`);
+      } catch {
+        startPolling();
+        return;
+      }
       ws.onopen = () => {
-        stopPollingFallback();
-        pingInterval = setInterval(() => {
-          if (ws?.readyState === WebSocket.OPEN) {
-            ws.send("ping");
-          }
-        }, 25000);
+        attempts = 0;
+        stopPolling();
+        fetchOrder(false); // catch up on anything that changed while disconnected
+        pingInterval = setInterval(() => ws?.readyState === WebSocket.OPEN && ws.send("ping"), 25000);
       };
-
       ws.onmessage = (evt) => {
         if (evt.data === "pong") return;
         try {
           const data = JSON.parse(evt.data);
+          if (data.event === "RELAY" && !data.shared) startPolling();
           if (data.event === "ORDER_STATUS_CHANGED" && data.order_id === orderId) {
-            setOrder((prev) =>
-              prev ? { ...prev, status: data.new_status as OrderStatus } : null
-            );
+            setOrder((prev) => (prev ? { ...prev, status: data.new_status as OrderStatus } : prev));
+            fetchOrder(false); // step times and cancel reason
           }
         } catch {
-          // ignore
+          // ignore non-JSON frames
         }
       };
-
       ws.onclose = () => {
-        startPollingFallback();
         if (pingInterval) clearInterval(pingInterval);
+        if (stopped) return;
+        startPolling();
+        attempts += 1;
+        retryTimer = setTimeout(connect, Math.min(30000, 1000 * 2 ** attempts));
       };
-
-      ws.onerror = () => {
-        startPollingFallback();
-        if (ws) ws.close();
-      };
-    } catch {
-      startPollingFallback();
-    }
-
-    return () => {
-      stopPollingFallback();
-      if (pingInterval) clearInterval(pingInterval);
-      if (ws) ws.close();
+      ws.onerror = () => ws?.close();
     };
-  }, [order?.session_id, orderId, fetchOrder]);
+
+    connect();
+    return () => {
+      stopped = true;
+      stopPolling();
+      if (pingInterval) clearInterval(pingInterval);
+      if (retryTimer) clearTimeout(retryTimer);
+      ws?.close();
+    };
+  }, [order?.session_id, orderId, fetchOrder, isFinal]);
 
   if (loading) {
     return (
@@ -299,8 +297,8 @@ export default function OrderTrackingPage() {
           <p className="text-xs text-slate-400 mt-1 max-w-xs mx-auto">
             {isCancelled
               ? isUrdu
-                ? "یہ آرڈر کچن یا عملے کی جانب سے منسوخ کیا گیا ہے"
-                : "This order was cancelled by restaurant staff."
+                ? `یہ آرڈر منسوخ کر دیا گیا${order.cancel_reason ? `: ${order.cancel_reason}` : ""}۔ اس کا بل نہیں لگے گا۔`
+                : `This order was cancelled by the restaurant${order.cancel_reason ? `: "${order.cancel_reason}"` : ""}. It will not be on your bill.`
               : isUrdu
               ? ORDER_STEPS[currentRank]?.descUr
               : ORDER_STEPS[currentRank]?.descEn}
@@ -326,7 +324,7 @@ export default function OrderTrackingPage() {
               {ORDER_STEPS.map((step, idx) => {
                 const isPassed = idx < currentRank;
                 const isCurrent = idx === currentRank;
-                const isUpcoming = idx > currentRank;
+                const stepTime = [order.placed_at, order.confirmed_at, order.preparing_started_at, order.ready_at, order.dispatched_at][idx];
 
                 return (
                   <div key={step.key} className="flex items-start gap-3 relative">
@@ -370,14 +368,23 @@ export default function OrderTrackingPage() {
                         >
                           {isUrdu ? step.labelUr : step.labelEn}
                         </h4>
-                        {isCurrent && (
+                        {stepTime && (idx <= currentRank) ? (
+                          <span className="text-[10px] text-slate-400 font-semibold">
+                            {new Date(stepTime).toLocaleTimeString("en-PK", { hour: "numeric", minute: "2-digit" })}
+                          </span>
+                        ) : isCurrent ? (
                           <span className="text-[10px] px-2 py-0.5 rounded-full bg-brand-500/20 text-brand-300 font-bold border border-brand-500/30">
                             {isUrdu ? "فعال" : "In Progress"}
                           </span>
-                        )}
+                        ) : null}
                       </div>
                       <p className="text-[10px] text-slate-400 mt-0.5">
                         {isUrdu ? step.descUr : step.descEn}
+                        {step.key === "PREPARING" && isCurrent && order.target_prep_minutes
+                          ? isUrdu
+                            ? ` · تقریباً ${order.target_prep_minutes} منٹ`
+                            : ` · about ${order.target_prep_minutes} min`
+                          : ""}
                       </p>
                     </div>
                   </div>

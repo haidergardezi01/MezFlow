@@ -1,4 +1,4 @@
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, Field, ConfigDict
 from uuid import UUID
 from datetime import datetime
 from decimal import Decimal
@@ -70,3 +70,7 @@ class ItemStatusUpdateRequest(BaseModel):
 
 class RecallOrderRequest(BaseModel):
     reason: Optional[str] = None
+
+
+class CancelOrderRequest(BaseModel):
+    reason: str = Field(..., min_length=3, max_length=200, description="Told to the table, e.g. 'Out of mutton'")

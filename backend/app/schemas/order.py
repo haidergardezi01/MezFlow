@@ -49,6 +49,12 @@ class OrderResponse(BaseModel):
     placed_by_diner_name: Optional[str] = None
     notes: Optional[str] = None
     placed_at: datetime
+    confirmed_at: Optional[datetime] = None
+    preparing_started_at: Optional[datetime] = None
+    ready_at: Optional[datetime] = None
+    dispatched_at: Optional[datetime] = None
+    target_prep_minutes: Optional[int] = None
+    cancel_reason: Optional[str] = None
     items: List[OrderItemResponse] = []
     currency: str = "PKR"
     model_config = ConfigDict(from_attributes=True)

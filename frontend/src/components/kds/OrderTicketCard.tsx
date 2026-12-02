@@ -19,6 +19,7 @@ import { BumpBar } from "./BumpBar";
 interface OrderTicketCardProps {
   order: KDSOrderCard;
   onBump: (orderId: string) => Promise<void>;
+  onCancel?: (orderId: string, reason: string) => Promise<void>;
   onToggleItemStatus: (
     orderId: string,
     itemId: string,
@@ -29,6 +30,7 @@ interface OrderTicketCardProps {
 export function OrderTicketCard({
   order,
   onBump,
+  onCancel,
   onToggleItemStatus,
 }: OrderTicketCardProps) {
   const isCooking = Boolean(order.preparing_started_at);
@@ -227,7 +229,66 @@ export function OrderTicketCard({
       {/* Card Footer Bump Bar */}
       <div className="pt-2">
         <BumpBar status={order.status} onBump={() => onBump(order.id)} />
+        {onCancel && ["NEW", "CONFIRMED", "PREPARING"].includes(order.status) && (
+          <CancelTicket onCancel={(reason) => onCancel(order.id, reason)} />
+        )}
       </div>
+    </div>
+  );
+}
+
+
+/** Small "cancel order" control: asks for a reason the table will see. */
+function CancelTicket({ onCancel }: { onCancel: (reason: string) => Promise<void> }) {
+  const [open, setOpen] = React.useState(false);
+  const [reason, setReason] = React.useState("");
+  const [busy, setBusy] = React.useState(false);
+  const [error, setError] = React.useState<string | null>(null);
+
+  if (!open) {
+    return (
+      <button type="button" onClick={() => setOpen(true)} className="mt-2 w-full text-[11px] font-semibold text-slate-500 hover:text-rose-400">
+        Cancel order
+      </button>
+    );
+  }
+  return (
+    <div className="mt-2 space-y-1.5">
+      <input
+        autoFocus
+        value={reason}
+        maxLength={200}
+        onChange={(e) => {
+          setReason(e.target.value);
+          setError(null);
+        }}
+        placeholder="Reason the table will see, e.g. Out of mutton"
+        aria-label="Cancel reason"
+        className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-2 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-rose-500"
+      />
+      <div className="flex gap-1.5">
+        <button
+          type="button"
+          disabled={busy || reason.trim().length < 3}
+          onClick={async () => {
+            setBusy(true);
+            try {
+              await onCancel(reason.trim());
+            } catch (e: any) {
+              setError(e.message || "Could not cancel this order.");
+            } finally {
+              setBusy(false);
+            }
+          }}
+          className="flex-1 py-2 rounded-lg bg-rose-600 hover:bg-rose-500 disabled:opacity-40 text-white text-xs font-bold"
+        >
+          {busy ? "Cancelling..." : "Cancel this order"}
+        </button>
+        <button type="button" onClick={() => setOpen(false)} className="px-3 rounded-lg border border-slate-700 text-slate-300 text-xs">
+          Keep
+        </button>
+      </div>
+      {error && <p className="text-[11px] text-rose-400">{error}</p>}
     </div>
   );
 }
