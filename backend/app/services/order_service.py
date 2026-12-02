@@ -241,6 +241,11 @@ async def submit_table_order(
 
     session.status = SessionStatus.ACTIVE  # Kept active for additional ordering rounds
     session.total_amount = Decimal("0.00")
+    from app.services.audit import record_audit_log
+    await record_audit_log(db, restaurant.id, "ORDER_PLACED", resource_type="order", resource_id=str(order.id),
+                           details={"order_number": display_num, "table_number": table.table_number,
+                                    "placed_by": placing_diner_name, "total": str(total_amount),
+                                    "items": len(order_items_to_create)})
     await db.commit()
 
     order_response = OrderResponse(

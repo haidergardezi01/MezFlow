@@ -2,7 +2,7 @@ from datetime import datetime, timezone
 from typing import List, Optional
 from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, status, Request, Query
-from sqlalchemy import select, and_, update as sa_update
+from sqlalchemy import func, select, and_, update as sa_update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -190,6 +190,9 @@ async def create_category(
         default_station=data.default_station,
     )
     db.add(category)
+    await db.flush()
+    await record_audit_log(db, current_user.restaurant_id, "MENU_CATEGORY_CREATED", user_id=current_user.id,
+                           resource_type="menu_category", resource_id=str(category.id), details={"name": category.name})
     await db.commit()
     await db.refresh(category)
 
@@ -245,6 +248,10 @@ async def update_category(
     update_dict = data.model_dump(exclude_unset=True)
     for field, value in update_dict.items():
         setattr(category, field, value)
+
+    await record_audit_log(db, current_user.restaurant_id, "MENU_CATEGORY_UPDATED", user_id=current_user.id,
+                           resource_type="menu_category", resource_id=str(category.id),
+                           details={k: str(v) for k, v in update_dict.items()})
 
     # Changing the category's station re-routes every dish in it to that station
     if update_dict.get("default_station"):
@@ -304,8 +311,23 @@ async def delete_category(
     if not category:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Category not found.")
 
+    dish_count = (await db.execute(
+        select(func.count(MenuItem.id)).where(MenuItem.category_id == category.id)
+    )).scalar_one()
+    if dish_count:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"This category still has {dish_count} dish(es). Move them to another category or delete them first.",
+        )
     category.is_active = False
+    await record_audit_log(db, current_user.restaurant_id, "MENU_CATEGORY_DELETED", user_id=current_user.id,
+                           resource_type="menu_category", resource_id=str(category.id), details={"name": category.name})
     await db.commit()
+    await menu_connection_manager.publish_event(
+        restaurant_id=current_user.restaurant_id,
+        event_data={"event": "CATEGORY_UPDATED", "category_id": str(category.id), "deleted": True,
+                    "updated_at": datetime.now(timezone.utc).isoformat()},
+    )
 
 
 # =============================================================================
@@ -355,6 +377,10 @@ async def create_item(
         structured_attributes=data.structured_attributes,
     )
     db.add(item)
+    await db.flush()
+    await record_audit_log(db, current_user.restaurant_id, "MENU_ITEM_CREATED", user_id=current_user.id,
+                           resource_type="menu_item", resource_id=str(item.id),
+                           details={"name": item.name, "price": str(item.price), "station": item.kitchen_station})
     await db.commit()
     await db.refresh(item)
 
@@ -396,8 +422,17 @@ async def update_item(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Menu item not found.")
 
     update_dict = data.model_dump(exclude_unset=True)
+    if update_dict.get("category_id"):
+        own = await db.execute(select(MenuCategory.id).where(
+            MenuCategory.id == update_dict["category_id"], MenuCategory.restaurant_id == current_user.restaurant_id))
+        if not own.scalar_one_or_none():
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid category_id for this restaurant.")
+    before = {k: str(getattr(item, k)) for k in update_dict}
     for field, value in update_dict.items():
         setattr(item, field, value)
+    await record_audit_log(db, current_user.restaurant_id, "MENU_ITEM_UPDATED", user_id=current_user.id,
+                           resource_type="menu_item", resource_id=str(item.id),
+                           details={"name": item.name, "before": before, "after": {k: str(v) for k, v in update_dict.items()}})
 
     await db.commit()
     await db.refresh(item)
@@ -438,6 +473,8 @@ async def delete_item(
     if not item:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Menu item not found.")
 
+    await record_audit_log(db, current_user.restaurant_id, "MENU_ITEM_DELETED", user_id=current_user.id,
+                           resource_type="menu_item", resource_id=str(item.id), details={"name": item.name})
     await db.delete(item)
     await db.commit()
 

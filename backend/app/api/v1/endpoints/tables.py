@@ -134,12 +134,7 @@ async def create_table(
 
     token = generate_table_qr_token(data.table_number)
 
-    status_val = TableStatus.AVAILABLE
-    if data.status:
-        try:
-            status_val = TableStatus(data.status.lower())
-        except ValueError:
-            status_val = TableStatus.AVAILABLE
+    status_val = TableStatus.AVAILABLE  # a new table always starts free
 
     table = Table(
         restaurant_id=current_user.restaurant_id,
@@ -296,3 +291,63 @@ async def regenerate_table_qr(
         status=table.status.value if hasattr(table.status, "value") else str(table.status).lower(),
         created_at=table.created_at,
     )
+
+
+@router.patch("/{table_id}", response_model=TableResponse, tags=["Tables & QR Access"], summary="Rename, renumber or resize a table")
+async def update_table(
+    table_id: UUID,
+    data: TableUpdate,
+    current_user: User = Depends(require_manager()),
+    db: AsyncSession = Depends(get_db),
+):
+    table = (await db.execute(
+        select(Table).where(Table.id == table_id, Table.restaurant_id == current_user.restaurant_id)
+    )).scalar_one_or_none()
+    if not table:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Table not found.")
+    changes = data.model_dump(exclude_unset=True, exclude={"status"})  # status only changes through seating, payment and cleanup
+    if "table_number" in changes and changes["table_number"] != table.table_number:
+        clash = await db.execute(select(Table.id).where(
+            Table.restaurant_id == current_user.restaurant_id, Table.table_number == changes["table_number"]))
+        if clash.scalar_one_or_none():
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
+                                detail=f"Table number {changes['table_number']} already exists in this restaurant.")
+    before = {k: getattr(table, k) for k in changes}
+    for k, v in changes.items():
+        setattr(table, k, v)
+    await record_audit_log(db=db, restaurant_id=current_user.restaurant_id, user_id=current_user.id, action="TABLE_UPDATED",
+                           resource_type="table", resource_id=str(table.id), details={"before": before, "after": changes})
+    await db.commit()
+    await db.refresh(table)
+    return TableResponse(id=table.id, restaurant_id=table.restaurant_id, table_number=table.table_number, name=table.name,
+                         qr_code_token=table.qr_code_token, capacity=table.capacity, status=table.status.value,
+                         created_at=table.created_at)
+
+
+@router.delete("/{table_id}", status_code=status.HTTP_204_NO_CONTENT, tags=["Tables & QR Access"], summary="Remove an unused table")
+async def delete_table(
+    table_id: UUID,
+    current_user: User = Depends(require_manager()),
+    db: AsyncSession = Depends(get_db),
+):
+    from app.models.order import Order
+    from app.models.session import TableSession
+
+    table = (await db.execute(
+        select(Table).where(Table.id == table_id, Table.restaurant_id == current_user.restaurant_id)
+    )).scalar_one_or_none()
+    if not table:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Table not found.")
+    if table.status != TableStatus.AVAILABLE:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Only a free table can be removed.")
+    # Orders, payments and sessions hang off the table; deleting it would erase that history
+    has_history = (await db.execute(select(Order.id).where(Order.table_id == table.id).limit(1))).scalar_one_or_none() or \
+        (await db.execute(select(TableSession.id).where(TableSession.table_id == table.id).limit(1))).scalar_one_or_none()
+    if has_history:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT,
+                            detail="This table has order history, so it cannot be deleted. Rename it instead.")
+    await record_audit_log(db=db, restaurant_id=current_user.restaurant_id, user_id=current_user.id, action="TABLE_DELETED",
+                           resource_type="table", resource_id=str(table.id), details={"table_number": table.table_number})
+    await db.delete(table)
+    await db.commit()
+    return None

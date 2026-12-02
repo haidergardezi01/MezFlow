@@ -4,7 +4,10 @@ import React, { useEffect, useState, useMemo } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import apiClient from "@/lib/api";
-import { useAuthStore } from "@/lib/authStore";
+import { useAuthStore, currentUserId } from "@/lib/authStore";
+import { LiveFloorPanel } from "@/components/admin/LiveFloorPanel";
+import { SettingsPanel } from "@/components/admin/SettingsPanel";
+import { CategoryEditor } from "@/components/admin/CategoryEditor";
 import { TableItem, PublicMenuResponse, MenuItem, MenuCategory } from "@/types/menu";
 import { getDishImage } from "@/lib/dishImages";
 import {
@@ -35,6 +38,7 @@ import {
   Loader2,
   Tag,
   Image as ImageIcon,
+  Settings,
 } from "lucide-react";
 
 interface KDSSummary {
@@ -49,8 +53,10 @@ interface KDSSummary {
 export default function AdminDashboardPage() {
   const router = useRouter();
   const { user, logout } = useAuthStore();
+  const [myId, setMyId] = useState<string | null>(null);
+  useEffect(() => setMyId(user?.id || currentUserId()), [user]);
   const [activeTab, setActiveTab] = useState<
-    "overview" | "menu" | "tables" | "staff" | "reports"
+    "overview" | "menu" | "tables" | "staff" | "reports" | "settings"
   >("overview");
 
   // Live Data States
@@ -222,6 +228,29 @@ export default function AdminDashboardPage() {
       setStaffPasswordError(err.message || "Could not update password.");
     } finally {
       setSavingStaffPassword(false);
+    }
+  };
+
+  // Change a staff member's role or switch their access off/on
+  const [updatingStaff, setUpdatingStaff] = useState<string | null>(null);
+  const handleUpdateStaff = async (memberId: string, change: { role?: string; is_active?: boolean }) => {
+    setUpdatingStaff(memberId);
+    try {
+      const res = await apiClient.patch<StaffProfile>(`/auth/staff/${memberId}`, change);
+      setStaffMembers((prev) => prev.map((m) => (m.id === memberId ? res.data : m)));
+      setToastMessage(
+        change.is_active === false
+          ? "Access switched off. They can no longer sign in."
+          : change.is_active === true
+          ? "Access switched back on."
+          : "Role updated."
+      );
+      setTimeout(() => setToastMessage(null), 3000);
+    } catch (err: any) {
+      setToastMessage(err.message || "Could not update staff member.");
+      setTimeout(() => setToastMessage(null), 4000);
+    } finally {
+      setUpdatingStaff(null);
     }
   };
 
@@ -550,6 +579,19 @@ export default function AdminDashboardPage() {
               <DollarSign className="w-4 h-4" />
               <span>Shift Performance</span>
             </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveTab("settings")}
+              className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl font-medium transition-all ${
+                activeTab === "settings"
+                  ? "bg-brand-500 text-white shadow-lg shadow-brand-500/25 font-bold"
+                  : "text-slate-400 hover:text-white hover:bg-surface-card"
+              }`}
+            >
+              <Settings className="w-4 h-4" />
+              <span>Settings</span>
+            </button>
           </nav>
         </div>
 
@@ -630,8 +672,32 @@ export default function AdminDashboardPage() {
           </div>
         </header>
 
+        {/* Phone tab bar (the sidebar is hidden below md) */}
+        <nav className="md:hidden sticky top-[73px] z-20 bg-surface-dark/95 backdrop-blur border-b border-surface-border px-4 py-2 flex gap-1.5 overflow-x-auto" aria-label="Console sections">
+          {([
+            ["overview", "Floor"],
+            ["menu", "Menu"],
+            ["staff", "Staff"],
+            ["reports", "Reports"],
+            ["settings", "Settings"],
+          ] as const).map(([key, label]) => (
+            <button
+              key={key}
+              type="button"
+              onClick={() => setActiveTab(key)}
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap ${
+                activeTab === key ? "bg-brand-500 text-white" : "text-slate-400 border border-surface-border"
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+          <Link href="/admin/tables" className="px-3 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap text-slate-400 border border-surface-border">Tables</Link>
+          <Link href="/kds" className="px-3 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap text-slate-400 border border-surface-border">Kitchen</Link>
+        </nav>
+
         {/* Dashboard Body */}
-        <div className="p-6 md:p-8 max-w-7xl mx-auto w-full space-y-8">
+        <div className="p-4 sm:p-6 md:p-8 max-w-7xl mx-auto w-full space-y-8">
           {/* Walkthrough Quick Launcher Bar */}
           <div className="glass-panel p-4 rounded-2xl border border-white/10 bg-gradient-to-r from-brand-950/40 via-surface-card to-purple-950/20 flex flex-wrap items-center justify-between gap-4 shadow-xl">
             <div className="flex items-center gap-3">
@@ -771,75 +837,7 @@ export default function AdminDashboardPage() {
           {/* TAB 1: OVERVIEW TAB CONTENT */}
           {activeTab === "overview" && (
             <div className="space-y-8">
-              {/* Floor Plan Visualizer */}
-              <div className="glass-panel p-6 rounded-2xl border border-surface-border">
-                <div className="flex items-center justify-between mb-6">
-                  <div>
-                    <h2 className="text-lg font-bold text-white flex items-center gap-2">
-                      <QrCode className="w-5 h-5 text-brand-400" />
-                      <span>Live Restaurant Floor Visualizer</span>
-                    </h2>
-                    <p className="text-xs text-slate-400">
-                      Real-time occupancy status with cryptographic table QR tokens
-                    </p>
-                  </div>
-
-                  <Link
-                    href="/admin/tables"
-                    className="px-4 py-2 rounded-xl bg-brand-500 hover:bg-brand-600 text-white text-xs font-bold flex items-center gap-1.5 shadow-md shadow-brand-500/20 transition-all"
-                  >
-                    <span>Manage & Print All QR Stands</span>
-                    <ArrowRight className="w-3.5 h-3.5" />
-                  </Link>
-                </div>
-
-                {/* Table Grid */}
-                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-3.5">
-                  {tables.map((t) => {
-                    const isOccupied = t.status === "occupied";
-                    return (
-                      <div
-                        key={t.id}
-                        className={`p-4 rounded-xl border transition-all ${
-                          isOccupied
-                            ? "bg-amber-500/10 border-amber-500/30"
-                            : "bg-surface-card border-surface-border hover:border-brand-500/40"
-                        }`}
-                      >
-                        <div className="flex items-center justify-between mb-2">
-                          <span className="text-base font-extrabold text-white">
-                            Table {t.table_number}
-                          </span>
-                          <span className="text-[10px] font-mono text-slate-400">
-                            {t.capacity} seats
-                          </span>
-                        </div>
-
-                        <div className="flex items-center justify-between pt-2 border-t border-white/5">
-                          <span
-                            className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
-                              isOccupied
-                                ? "bg-amber-500/20 text-amber-300"
-                                : "bg-emerald-500/20 text-emerald-300"
-                            }`}
-                          >
-                            {isOccupied ? "Occupied" : "Available"}
-                          </span>
-
-                          <Link
-                            href={`/r/${restaurantId}/t/${t.qr_code_token}`}
-                            target="_blank"
-                            title="Open Diner View"
-                            className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 transition-colors"
-                          >
-                            <ExternalLink className="w-3.5 h-3.5" />
-                          </Link>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
+              <LiveFloorPanel />
 
               {/* Kitchen Station Routing Card */}
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
@@ -1057,6 +1055,29 @@ export default function AdminDashboardPage() {
                   </button>
                 ))}
               </div>
+
+              {/* Edit the selected category: name, kitchen station, delete */}
+              {selectedMenuCategory !== "all" && (() => {
+                const cat = menu?.categories.find((c) => c.id === selectedMenuCategory);
+                if (!cat) return null;
+                return (
+                  <CategoryEditor
+                    key={cat.id}
+                    category={cat}
+                    onSaved={async (msg) => {
+                      setToastMessage(msg);
+                      setTimeout(() => setToastMessage(null), 3000);
+                      await loadDashboardData();
+                    }}
+                    onDeleted={async (msg) => {
+                      setSelectedMenuCategory("all");
+                      setToastMessage(msg);
+                      setTimeout(() => setToastMessage(null), 3000);
+                      await loadDashboardData();
+                    }}
+                  />
+                );
+              })()}
 
               {/* Empty Menu State */}
               {filteredMenuItems.length === 0 && (
@@ -1319,8 +1340,14 @@ export default function AdminDashboardPage() {
                             </div>
                           </div>
 
-                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
-                            Active
+                          <span
+                            className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
+                              member.is_active
+                                ? "bg-emerald-500/15 text-emerald-300 border-emerald-500/30"
+                                : "bg-rose-500/15 text-rose-300 border-rose-500/30"
+                            }`}
+                          >
+                            {member.is_active ? "Active" : "Access off"}
                           </span>
                         </div>
 
@@ -1338,6 +1365,36 @@ export default function AdminDashboardPage() {
                             </span>
                           </div>
                         </div>
+
+                        {member.id !== myId && (
+                          <div className="mt-3 flex items-center gap-2">
+                            <label className="sr-only" htmlFor={`role-${member.id}`}>Role</label>
+                            <select
+                              id={`role-${member.id}`}
+                              value={member.role}
+                              disabled={updatingStaff === member.id}
+                              onChange={(e) => handleUpdateStaff(member.id, { role: e.target.value })}
+                              className="flex-1 min-w-0 bg-surface-dark border border-surface-border rounded-lg px-2 py-1.5 text-[11px] text-white focus:outline-none focus:border-brand-500 cursor-pointer"
+                            >
+                              <option value="kitchen_staff">Kitchen Chef</option>
+                              <option value="service_staff">Floor Waiter</option>
+                              <option value="cashier">Front Cashier</option>
+                              <option value="manager">Manager</option>
+                            </select>
+                            <button
+                              type="button"
+                              disabled={updatingStaff === member.id}
+                              onClick={() => handleUpdateStaff(member.id, { is_active: !member.is_active })}
+                              className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold border disabled:opacity-50 ${
+                                member.is_active
+                                  ? "border-rose-500/40 text-rose-300 hover:bg-rose-500/10"
+                                  : "border-emerald-500/40 text-emerald-300 hover:bg-emerald-500/10"
+                              }`}
+                            >
+                              {member.is_active ? "Turn off" : "Turn on"}
+                            </button>
+                          </div>
+                        )}
                       </div>
 
                       <div className="mt-4 pt-3 border-t border-white/5 flex items-center justify-between">
@@ -1356,9 +1413,9 @@ export default function AdminDashboardPage() {
                             <ExternalLink className="w-3 h-3" />
                           </Link>
                         )}
-                        {member.role === "manager" ? (
+                        {member.id === myId ? (
                           <span className="text-[10px] text-brand-400 font-bold">
-                            Current Session
+                            You
                           </span>
                         ) : (
                           <button
@@ -1449,6 +1506,8 @@ export default function AdminDashboardPage() {
               </div>
             </div>
           )}
+
+          {activeTab === "settings" && <SettingsPanel />}
 
           {/* TAB 4: SHIFT PERFORMANCE TAB */}
           {activeTab === "reports" && (
@@ -1865,12 +1924,12 @@ export default function AdminDashboardPage() {
 
               <div>
                 <label className="block text-xs font-medium text-slate-300 mb-1.5">
-                  Login Password (min 6 chars) *
+                  Login Password (min 8 chars) *
                 </label>
                 <input
                   type="password"
                   required
-                  minLength={6}
+                  minLength={8}
                   placeholder="••••••••"
                   value={staffPassword}
                   onChange={(e) => setStaffPassword(e.target.value)}

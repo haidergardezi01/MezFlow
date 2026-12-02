@@ -42,6 +42,7 @@ from app.schemas.auth import (
     ClerkRegisterRequest,
     SignupVerifyRequest,
     StaffPasswordRequest,
+    StaffUpdateRequest,
     OnboardingRequest,
     ForgotPasswordRequest,
     ResetPasswordRequest,
@@ -297,6 +298,68 @@ async def set_staff_password(
     return {"success": True, "message": "Password updated."}
 
 
+@router.patch("/staff/{staff_id}", response_model=UserResponse, tags=["Administration"])
+async def update_staff(
+    staff_id: UUID,
+    data: StaffUpdateRequest,
+    request: Request,
+    current_user: User = Depends(require_roles([UserRole.MANAGER])),
+    db: AsyncSession = Depends(get_db),
+):
+    """Change a staff member's role or name, or switch their access off/on (own restaurant only)."""
+    staff = (await db.execute(
+        select(User).options(selectinload(User.profile))
+        .where(User.id == staff_id, User.restaurant_id == current_user.restaurant_id)
+    )).scalar_one_or_none()
+    if not staff or staff.role == UserRole.CUSTOMER:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Staff member not found.")
+    if data.role == UserRole.CUSTOMER:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Staff cannot be turned into a customer account.")
+    if staff.id == current_user.id and (data.role not in (None, UserRole.MANAGER) or data.is_active is False):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="You cannot remove your own manager access.")
+
+    loses_manager = staff.role == UserRole.MANAGER and (
+        (data.role is not None and data.role != UserRole.MANAGER) or data.is_active is False
+    )
+    if loses_manager:
+        managers = (await db.execute(
+            select(func.count(User.id)).where(
+                User.restaurant_id == current_user.restaurant_id,
+                User.role == UserRole.MANAGER,
+                User.is_active.is_(True),
+            )
+        )).scalar_one()
+        if managers <= 1:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="The restaurant must keep at least one active manager.")
+
+    before = {"role": staff.role.value, "is_active": staff.is_active,
+              "display_name": staff.profile.display_name if staff.profile else None}
+    if data.role is not None:
+        staff.role = data.role
+    if data.is_active is not None:
+        staff.is_active = data.is_active
+    if data.display_name:
+        if staff.profile:
+            staff.profile.display_name = data.display_name.strip()
+        else:
+            db.add(UserProfile(user_id=staff.id, display_name=data.display_name.strip()))
+    after = {"role": staff.role.value, "is_active": staff.is_active, "display_name": data.display_name or before["display_name"]}
+    await record_audit_log(
+        db=db,
+        restaurant_id=current_user.restaurant_id,
+        user_id=current_user.id,
+        action="STAFF_UPDATED",
+        resource_type="user",
+        resource_id=str(staff.id),
+        details={"before": before, "after": after},
+        ip_address=_get_client_ip(request),
+    )
+    await db.commit()
+    return (await db.execute(
+        select(User).options(selectinload(User.profile)).where(User.id == staff.id).execution_options(populate_existing=True)
+    )).scalar_one()
+
+
 @router.post("/staff/seed-starter-team", response_model=List[UserResponse], tags=["Administration"])
 async def seed_starter_team(
     current_user: User = Depends(require_roles([UserRole.MANAGER])),
@@ -436,7 +499,7 @@ async def login(
     if not user.is_active:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Account is deactivated.",
+            detail="Your access has been turned off. Please ask your restaurant manager.",
         )
     user.failed_login_attempts = 0
     user.locked_until = None
@@ -857,6 +920,8 @@ async def list_audit_logs(
     restaurant_id: Optional[UUID] = None,
     limit: int = 50,
     offset: int = 0,
+    action: Optional[str] = None,
+    resource_type: Optional[str] = None,
     current_user: User = Depends(require_roles([UserRole.MANAGER])),
     db: AsyncSession = Depends(get_db),
 ):
@@ -871,13 +936,24 @@ async def list_audit_logs(
     target_restaurant_id = restaurant_id or current_user.restaurant_id
     stmt = (
         select(AuditLog)
+        .options(selectinload(AuditLog.user).selectinload(User.profile))
         .where(AuditLog.restaurant_id == target_restaurant_id)
+        .where(*([AuditLog.action.ilike(f"%{action.strip()}%")] if action else []))
+        .where(*([AuditLog.resource_type == resource_type] if resource_type else []))
         .order_by(desc(AuditLog.created_at))
         .offset(offset)
         .limit(min(limit, 100))
     )
     result = await db.execute(stmt)
-    return result.scalars().all()
+    return [
+        AuditLogResponse(
+            id=a.id, restaurant_id=a.restaurant_id, user_id=a.user_id, action=a.action,
+            resource_type=a.resource_type, resource_id=a.resource_id, details=a.details,
+            ip_address=a.ip_address, created_at=a.created_at,
+            actor=(a.user.profile.display_name if a.user and a.user.profile else (a.user.email if a.user else None)),
+        )
+        for a in result.scalars().all()
+    ]
 
 
 def _token_response(user: User, restaurant_id) -> TokenResponse:

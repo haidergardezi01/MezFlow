@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import Optional, Any, Dict, Union
 from uuid import UUID
-from pydantic import BaseModel, EmailStr, Field, ConfigDict
+from pydantic import BaseModel, EmailStr, Field, ConfigDict, field_validator
 from app.models.user import UserRole
 
 
@@ -19,9 +19,14 @@ class StaffCreateRequest(BaseModel):
     display_name: str = Field(..., min_length=2, max_length=100)
     email: EmailStr
     phone_number: Optional[str] = None
-    password: str = Field(..., min_length=6)
+    password: str = Field(..., min_length=8, max_length=72)
     role: UserRole = Field(..., description="Staff role (manager, kitchen_staff, service_staff, cashier)")
     preferred_language: str = Field("en", pattern="^(en|ur)$")
+
+    @field_validator("email", mode="after")
+    @classmethod
+    def _lower(cls, v):
+        return v.lower()
 
 
 class UserLoginPasswordRequest(BaseModel):
@@ -90,6 +95,7 @@ class AuditLogResponse(BaseModel):
     details: Optional[Dict[str, Any]] = None
     ip_address: Optional[str] = None
     created_at: datetime
+    actor: Optional[str] = None
 
 
 class RestaurantRegisterRequest(BaseModel):
@@ -111,6 +117,13 @@ class SignupVerifyRequest(BaseModel):
 
 class StaffPasswordRequest(BaseModel):
     password: str = Field(..., min_length=8, max_length=72)
+
+
+class StaffUpdateRequest(BaseModel):
+    """Manager changes a staff member's role, name, or turns their access off/on."""
+    role: Optional[UserRole] = None
+    is_active: Optional[bool] = None
+    display_name: Optional[str] = Field(None, min_length=2, max_length=100)
 
 
 class ClerkRegisterRequest(BaseModel):

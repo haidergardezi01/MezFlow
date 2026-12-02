@@ -17,6 +17,7 @@ import {
   Clock,
   AlertCircle,
   Sparkles,
+  Trash2,
 } from "lucide-react";
 
 export default function AdminTablesPage() {
@@ -30,6 +31,48 @@ export default function AdminTablesPage() {
   const [newTableName, setNewTableName] = useState("");
   const [newCapacity, setNewCapacity] = useState("4");
   const [submitting, setSubmitting] = useState(false);
+
+  // Inline edit / delete
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editName, setEditName] = useState("");
+  const [editCapacity, setEditCapacity] = useState("4");
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [rowBusy, setRowBusy] = useState(false);
+  const [rowMessage, setRowMessage] = useState<{ id: string; text: string } | null>(null);
+
+  const saveTable = async (id: string) => {
+    const cap = Number(editCapacity);
+    if (!editName.trim() || !Number.isInteger(cap) || cap < 1 || cap > 50) {
+      setRowMessage({ id, text: "Give a name and between 1 and 50 seats." });
+      return;
+    }
+    setRowBusy(true);
+    try {
+      await apiClient.patch(`/tables/${id}`, { name: editName.trim(), capacity: cap });
+      setEditingId(null);
+      setRowMessage(null);
+      await fetchTables();
+    } catch (err: any) {
+      setRowMessage({ id, text: err.message });
+    } finally {
+      setRowBusy(false);
+    }
+  };
+
+  const deleteTable = async (id: string) => {
+    setRowBusy(true);
+    try {
+      await apiClient.delete(`/tables/${id}`);
+      setDeletingId(null);
+      setRowMessage(null);
+      await fetchTables();
+    } catch (err: any) {
+      setDeletingId(null);
+      setRowMessage({ id, text: err.message });
+    } finally {
+      setRowBusy(false);
+    }
+  };
 
   // QR Modal
   const [selectedQR, setSelectedQR] = useState<TableQRGraphic | null>(null);
@@ -209,13 +252,53 @@ export default function AdminTablesPage() {
                             : "bg-slate-500/10 text-slate-400 border-slate-500/20"
                         }`}
                       >
-                        {tbl.status.toUpperCase()}
+                        {tbl.status === "awaiting_cleanup" ? "NEEDS CLEANING" : tbl.status.toUpperCase()}
                       </span>
                     </div>
 
-                    <h3 className="text-sm font-bold text-slate-200 mb-1">
-                      {tbl.name || `Table ${tbl.table_number}`}
-                    </h3>
+                    {editingId === tbl.id ? (
+                      <div className="mb-3 space-y-2">
+                        <input
+                          aria-label="Table name"
+                          value={editName}
+                          maxLength={50}
+                          onChange={(e) => setEditName(e.target.value)}
+                          className="w-full bg-surface-dark border border-surface-border rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-purple-500"
+                        />
+                        <div className="flex gap-2">
+                          <input
+                            aria-label="Seats"
+                            inputMode="numeric"
+                            value={editCapacity}
+                            onChange={(e) => setEditCapacity(e.target.value.replace(/\D/g, ""))}
+                            className="w-20 bg-surface-dark border border-surface-border rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-purple-500"
+                          />
+                          <button type="button" disabled={rowBusy} onClick={() => saveTable(tbl.id)} className="flex-1 rounded-lg bg-purple-600 text-white text-xs font-bold disabled:opacity-50">
+                            Save
+                          </button>
+                          <button type="button" onClick={() => setEditingId(null)} className="px-2 rounded-lg border border-surface-border text-slate-300 text-xs">
+                            Cancel
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <h3 className="text-sm font-bold text-slate-200 mb-1 flex items-center justify-between gap-2">
+                        <span>{tbl.name || `Table ${tbl.table_number}`}</span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingId(tbl.id);
+                            setEditName(tbl.name || `Table ${tbl.table_number}`);
+                            setEditCapacity(String(tbl.capacity));
+                            setRowMessage(null);
+                          }}
+                          className="text-[11px] font-semibold text-slate-400 hover:text-white"
+                        >
+                          Edit
+                        </button>
+                      </h3>
+                    )}
+                    {rowMessage?.id === tbl.id && <p className="text-[11px] text-rose-400 mb-2">{rowMessage.text}</p>}
 
                     <div className="flex items-center gap-3 text-xs text-slate-400 mb-4">
                       <span className="flex items-center gap-1">
@@ -247,6 +330,30 @@ export default function AdminTablesPage() {
                     >
                       <RefreshCw className="w-3.5 h-3.5" />
                     </button>
+                    {isAvailable && (
+                      deletingId === tbl.id ? (
+                        <button
+                          type="button"
+                          disabled={rowBusy}
+                          onClick={() => deleteTable(tbl.id)}
+                          className="px-2 py-2 rounded-xl bg-rose-600 text-white text-[11px] font-bold disabled:opacity-50"
+                        >
+                          Confirm
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          title="Remove table"
+                          onClick={() => {
+                            setDeletingId(tbl.id);
+                            setRowMessage(null);
+                          }}
+                          className="p-2 rounded-xl glass-panel text-slate-400 hover:text-rose-400 transition-colors"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )
+                    )}
                   </div>
                 </div>
               );

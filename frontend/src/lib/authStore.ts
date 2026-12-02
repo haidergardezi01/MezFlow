@@ -106,3 +106,16 @@ export const useAuthStore = create<AuthState>((set) => ({
     });
   },
 }));
+
+/** Signed-in user's id from the saved token (works after a page reload, when the store is empty). */
+export function currentUserId(): string | null {
+  if (typeof window === "undefined") return null;
+  const token = localStorage.getItem("mezflow_token");
+  if (!token) return null;
+  try {
+    const payload = JSON.parse(atob(token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/")));
+    return typeof payload.sub === "string" ? payload.sub : null;
+  } catch {
+    return null;
+  }
+}

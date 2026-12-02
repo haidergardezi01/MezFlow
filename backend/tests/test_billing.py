@@ -184,3 +184,72 @@ async def test_settings_validation_and_access(client: AsyncClient):
     kitchen = await _hdr(client, "kitchen@mezflow.com", "kitchen123")
     assert (await client.get(f"{API}/restaurant/settings", headers=kitchen)).status_code == 200
     assert (await client.patch(f"{API}/restaurant/settings", headers=kitchen, json={"tax_rate": "5"})).status_code == 403
+
+
+# --- Module 10: staff roles and access ------------------------------------------------
+
+@pytest.mark.asyncio
+async def test_manager_changes_role_and_switches_access(client: AsyncClient):
+    mh = await _hdr(client, "manager@mezflow.com", "manager123")
+    email = await _user(UserRole.KITCHEN_STAFF)
+    staff = next(u for u in (await client.get(f"{API}/auth/staff", headers=mh)).json() if u["email"] == email)
+
+    res = await client.patch(f"{API}/auth/staff/{staff['id']}", headers=mh, json={"role": "cashier", "display_name": "Bilal"})
+    assert res.status_code == 200, res.text
+    assert res.json()["role"] == "cashier" and res.json()["profile"]["display_name"] == "Bilal"
+    # New role applies at once (no new login needed): cashier can open the floor
+    sh = await _hdr(client, email)
+    assert (await client.get(f"{API}/billing/floor", headers=sh)).status_code == 200
+
+    off = await client.patch(f"{API}/auth/staff/{staff['id']}", headers=mh, json={"is_active": False})
+    assert off.status_code == 200 and off.json()["is_active"] is False
+    assert (await client.get(f"{API}/billing/floor", headers=sh)).status_code in (401, 403)
+    assert (await client.post(f"{API}/auth/login", json={"username": email, "password": "StaffPass123"})).status_code == 403
+    on = await client.patch(f"{API}/auth/staff/{staff['id']}", headers=mh, json={"is_active": True})
+    assert on.json()["is_active"] is True
+
+    async with TestSessionLocal() as s:
+        actions = (await s.execute(select(AuditLog.action).where(AuditLog.resource_id == staff["id"]))).scalars().all()
+    assert actions.count("STAFF_UPDATED") == 3
+
+
+@pytest.mark.asyncio
+async def test_staff_update_guards(client: AsyncClient):
+    mh = await _hdr(client, "manager@mezflow.com", "manager123")
+    me = (await client.get(f"{API}/auth/me", headers=mh)).json()
+    assert (await client.patch(f"{API}/auth/staff/{me['id']}", headers=mh, json={"role": "cashier"})).status_code == 400
+    assert (await client.patch(f"{API}/auth/staff/{me['id']}", headers=mh, json={"is_active": False})).status_code == 400
+    email = await _user(UserRole.SERVICE_STAFF)
+    sid = next(u["id"] for u in (await client.get(f"{API}/auth/staff", headers=mh)).json() if u["email"] == email)
+    assert (await client.patch(f"{API}/auth/staff/{sid}", headers=mh, json={"role": "customer"})).status_code == 400
+    # Another restaurant's manager cannot touch this staff member
+    other = await _hdr(client, "manager-b@mezflow.com", "manager123")
+    assert (await client.patch(f"{API}/auth/staff/{sid}", headers=other, json={"role": "cashier"})).status_code == 404
+    # Non-managers cannot change staff
+    waiter = await _hdr(client, email)
+    assert (await client.patch(f"{API}/auth/staff/{sid}", headers=waiter, json={"role": "manager"})).status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_new_staff_email_is_lowercased_and_password_min_8(client: AsyncClient):
+    mh = await _hdr(client, "manager@mezflow.com", "manager123")
+    tag = uuid.uuid4().hex[:6]
+    short = await client.post(f"{API}/auth/staff", headers=mh, json={
+        "restaurant_id": str(DEMO_RESTAURANT_A_ID), "display_name": "Short Pw", "email": f"short{tag}@mezflow.com",
+        "password": "abc123", "role": "kitchen_staff"})
+    assert short.status_code == 422
+    ok = await client.post(f"{API}/auth/staff", headers=mh, json={
+        "restaurant_id": str(DEMO_RESTAURANT_A_ID), "display_name": "Upper Case", "email": f"Upper{tag}@MezFlow.COM",
+        "password": "GoodPass123", "role": "kitchen_staff"})
+    assert ok.status_code == 201 and ok.json()["email"] == f"upper{tag}@mezflow.com"
+
+
+@pytest.mark.asyncio
+async def test_audit_log_viewer_filters_and_actor(client: AsyncClient, rates):
+    mh = await _hdr(client, "manager@mezflow.com", "manager123")
+    logs = await client.get(f"{API}/auth/audit-logs?action=SETTINGS", headers=mh)
+    assert logs.status_code == 200 and logs.json()
+    assert all("SETTINGS" in l["action"] for l in logs.json())
+    assert logs.json()[0]["actor"]
+    kitchen = await _hdr(client, "kitchen@mezflow.com", "kitchen123")
+    assert (await client.get(f"{API}/auth/audit-logs", headers=kitchen)).status_code == 403
