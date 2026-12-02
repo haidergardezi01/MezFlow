@@ -2,7 +2,7 @@ from datetime import datetime, timezone
 from decimal import Decimal
 from typing import List, Optional, Dict, Any
 from uuid import UUID
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.core.stations import normalize_station
 
@@ -11,7 +11,7 @@ from app.core.stations import normalize_station
 # Modifier Option Schemas
 # -----------------------------------------------------------------------------
 class ModifierOptionBase(BaseModel):
-    name: str = Field(..., max_length=100)
+    name: str = Field(..., min_length=1, max_length=100)
     name_ur: Optional[str] = Field(None, max_length=100)
     price_delta: Decimal = Field(default=Decimal("0.00"), ge=Decimal("-100000.00"), le=Decimal("100000.00"))
     is_default: bool = False
@@ -24,9 +24,9 @@ class ModifierOptionCreate(ModifierOptionBase):
 
 
 class ModifierOptionUpdate(BaseModel):
-    name: Optional[str] = Field(None, max_length=100)
+    name: Optional[str] = Field(None, min_length=1, max_length=100)
     name_ur: Optional[str] = Field(None, max_length=100)
-    price_delta: Optional[Decimal] = None
+    price_delta: Optional[Decimal] = Field(None, ge=Decimal("-100000.00"), le=Decimal("100000.00"))
     is_default: Optional[bool] = None
     is_available: Optional[bool] = None
     sort_order: Optional[int] = None
@@ -43,27 +43,45 @@ class ModifierOptionResponse(ModifierOptionBase):
 # Item Modifier Group Schemas
 # -----------------------------------------------------------------------------
 class ModifierGroupBase(BaseModel):
-    name: str = Field(..., max_length=100)
+    name: str = Field(..., min_length=1, max_length=100)
     name_ur: Optional[str] = Field(None, max_length=100)
-    selection_type: str = Field(default="single", description="'single' or 'multiple'")
-    min_selections: int = Field(default=0, ge=0)
-    max_selections: int = Field(default=1, ge=1)
+    selection_type: str = Field(default="single", pattern="^(single|multiple)$", description="'single' or 'multiple'")
+    min_selections: int = Field(default=0, ge=0, le=20)
+    max_selections: int = Field(default=1, ge=1, le=20)
     is_required: bool = False
     sort_order: int = 0
 
 
 class ModifierGroupCreate(ModifierGroupBase):
-    pass
+    @model_validator(mode="after")
+    def _consistent(self):
+        return normalize_group_rules(self)
 
 
 class ModifierGroupUpdate(BaseModel):
-    name: Optional[str] = Field(None, max_length=100)
+    name: Optional[str] = Field(None, min_length=1, max_length=100)
     name_ur: Optional[str] = Field(None, max_length=100)
-    selection_type: Optional[str] = None
-    min_selections: Optional[int] = None
-    max_selections: Optional[int] = None
+    selection_type: Optional[str] = Field(None, pattern="^(single|multiple)$")
+    min_selections: Optional[int] = Field(None, ge=0, le=20)
+    max_selections: Optional[int] = Field(None, ge=1, le=20)
     is_required: Optional[bool] = None
     sort_order: Optional[int] = None
+
+
+def normalize_group_rules(g):
+    """One rule set for a choice group, so the customer pop-up and the server agree.
+
+    single choice -> at most 1; required -> at least 1; min never above max.
+    """
+    if g.selection_type == "single":
+        g.max_selections = 1
+    if g.is_required and g.min_selections < 1:
+        g.min_selections = 1
+    if not g.is_required:
+        g.min_selections = 0
+    if g.min_selections > g.max_selections:
+        raise ValueError("Minimum choices cannot be more than maximum choices.")
+    return g
 
 
 class ModifierGroupResponse(ModifierGroupBase):

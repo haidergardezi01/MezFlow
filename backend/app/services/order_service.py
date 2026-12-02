@@ -110,22 +110,26 @@ async def submit_table_order(
             detail="Cannot submit an empty cart. Please add dishes first.",
         )
 
-    # 3b. Re-check every line against the live menu: the cart may be minutes old.
+    # 3b. Re-check every line against the live menu: the cart may be minutes old. Same rules
+    # as adding to the cart (dish on this menu and available, choices valid, available,
+    # required choices present) and today's prices.
+    from app.services.pricing_service import validate_and_compute_item_price
+
     problems: List[str] = []
+    line_prices = {}
     for ci in cart_items:
-        if ci.item.restaurant_id != restaurant.id:
-            problems.append(f"{ci.item.name} is not on this restaurant's menu")
-        elif not ci.item.is_available:
-            problems.append(f"{ci.item.name} is sold out")
-        for m in ci.modifiers:
-            opt = m.modifier_option
-            if opt is None or not opt.is_available:
-                problems.append(f"{m.option_name_cached or 'An option'} for {ci.item.name} is no longer available")
+        try:
+            _, _, unit = await validate_and_compute_item_price(
+                db, ci.item_id, [m.modifier_option_id for m in ci.modifiers], restaurant_id=restaurant.id
+            )
+            line_prices[ci.id] = unit
+        except HTTPException as e:
+            problems.append(f"{ci.item.name}: {e.detail}")
     if problems:
         await _release_submit_lock(db, session_id)
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail="Please update your cart: " + "; ".join(problems) + ".",
+            detail="Please update your cart. " + " ".join(problems),
         )
 
     # 4. Generate Daily Sequential Order Number (e.g. ORD-042)
@@ -143,10 +147,7 @@ async def submit_table_order(
     order_items_to_create = []
 
     for ci in cart_items:
-        base_price = Decimal(str(ci.item.price))
-        # Current option prices from the menu, never the values cached when the item was added
-        mods_delta = sum((Decimal(str(m.modifier_option.price_delta)) for m in ci.modifiers), Decimal("0.00"))
-        unit_price = max(Decimal("0.00"), base_price + mods_delta)
+        unit_price = line_prices[ci.id]  # today's menu prices, never the values cached at add time
         total_price = unit_price * ci.quantity
         subtotal += total_price
 

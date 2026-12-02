@@ -8,6 +8,7 @@ import { useAuthStore, currentUserId } from "@/lib/authStore";
 import { LiveFloorPanel } from "@/components/admin/LiveFloorPanel";
 import { SettingsPanel } from "@/components/admin/SettingsPanel";
 import { CategoryEditor } from "@/components/admin/CategoryEditor";
+import { ModifierEditor } from "@/components/admin/ModifierEditor";
 import { TableItem, PublicMenuResponse, MenuItem, MenuCategory } from "@/types/menu";
 import { getDishImage } from "@/lib/dishImages";
 import {
@@ -1757,6 +1758,14 @@ export default function AdminDashboardPage() {
                   </label>
                 </div>
               </div>
+
+              {editingItem && restaurantId ? (
+                <ModifierEditor restaurantId={restaurantId} itemId={editingItem.id} />
+              ) : (
+                <p className="text-[11px] text-slate-500 pt-3 border-t border-surface-border">
+                  Save the dish first, then open it again to add choices like spice level, size or add-ons.
+                </p>
+              )}
 
               {/* Actions */}
               <div className="pt-4 border-t border-surface-border flex items-center justify-end gap-2.5">

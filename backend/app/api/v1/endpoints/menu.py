@@ -635,6 +635,45 @@ async def seed_starter_dishes(
 # MODIFIER GROUPS & OPTIONS ADMINISTRATION (Manager Only)
 # =============================================================================
 
+async def _announce_menu_change(restaurant_id, item_id, change: str) -> None:
+    """Tell open customer menus that a dish's choices changed so they reload it."""
+    await menu_connection_manager.publish_event(
+        restaurant_id=restaurant_id,
+        event_data={"event": "MENU_ITEM_UPDATED", "item_id": str(item_id), "change": change,
+                    "updated_at": datetime.now(timezone.utc).isoformat()},
+    )
+
+
+def _group_out(group: ItemModifierGroup, options=None) -> ModifierGroupResponse:
+    return ModifierGroupResponse(
+        id=group.id, restaurant_id=group.restaurant_id, item_id=group.item_id, name=group.name,
+        name_ur=group.name_ur, selection_type=group.selection_type, min_selections=group.min_selections,
+        max_selections=group.max_selections, is_required=group.is_required, sort_order=group.sort_order,
+        options=[ModifierOptionResponse.model_validate(o) for o in (options or [])], created_at=group.created_at,
+    )
+
+
+async def _own_group(db: AsyncSession, group_id: UUID, user: User) -> ItemModifierGroup:
+    group = (await db.execute(
+        select(ItemModifierGroup).options(selectinload(ItemModifierGroup.options))
+        .where(ItemModifierGroup.id == group_id, ItemModifierGroup.restaurant_id == user.restaurant_id)
+    )).scalar_one_or_none()
+    if not group:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Choice group not found.")
+    return group
+
+
+async def _own_option(db: AsyncSession, option_id: UUID, user: User):
+    row = (await db.execute(
+        select(ModifierOption, ItemModifierGroup)
+        .join(ItemModifierGroup, ModifierOption.group_id == ItemModifierGroup.id)
+        .where(ModifierOption.id == option_id, ItemModifierGroup.restaurant_id == user.restaurant_id)
+    )).first()
+    if not row:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Choice not found.")
+    return row
+
+
 @router.post(
     "/menu/items/{item_id}/modifier-groups",
     response_model=ModifierGroupResponse,
@@ -659,35 +698,31 @@ async def add_modifier_group(
     if not item_res.scalar_one_or_none():
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Menu item not found.")
 
+    sort_order = data.sort_order
+    if "sort_order" not in data.model_fields_set:
+        sort_order = (await db.execute(
+            select(func.coalesce(func.max(ItemModifierGroup.sort_order), -1)).where(ItemModifierGroup.item_id == item_id)
+        )).scalar_one() + 1
     group = ItemModifierGroup(
         restaurant_id=current_user.restaurant_id,
         item_id=item_id,
-        name=data.name,
+        name=data.name.strip(),
         name_ur=data.name_ur,
         selection_type=data.selection_type,
         min_selections=data.min_selections,
         max_selections=data.max_selections,
         is_required=data.is_required,
-        sort_order=data.sort_order,
+        sort_order=sort_order,
     )
     db.add(group)
+    await db.flush()
+    await record_audit_log(db, current_user.restaurant_id, "MODIFIER_GROUP_CREATED", user_id=current_user.id,
+                           resource_type="modifier_group", resource_id=str(group.id),
+                           details={"item_id": str(item_id), "name": group.name})
     await db.commit()
     await db.refresh(group)
-
-    return ModifierGroupResponse(
-        id=group.id,
-        restaurant_id=group.restaurant_id,
-        item_id=group.item_id,
-        name=group.name,
-        name_ur=group.name_ur,
-        selection_type=group.selection_type,
-        min_selections=group.min_selections,
-        max_selections=group.max_selections,
-        is_required=group.is_required,
-        sort_order=group.sort_order,
-        options=[],
-        created_at=group.created_at,
-    )
+    await _announce_menu_change(current_user.restaurant_id, item_id, "choices")
+    return _group_out(group)
 
 
 @router.post(
@@ -710,22 +745,32 @@ async def add_modifier_option(
             ItemModifierGroup.restaurant_id == current_user.restaurant_id,
         )
     )
-    if not grp_res.scalar_one_or_none():
+    group = grp_res.scalar_one_or_none()
+    if not group:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Modifier group not found.")
 
+    sort_order = data.sort_order
+    if "sort_order" not in data.model_fields_set:  # new choices go to the end, in the order they were added
+        sort_order = (await db.execute(
+            select(func.coalesce(func.max(ModifierOption.sort_order), -1)).where(ModifierOption.group_id == group_id)
+        )).scalar_one() + 1
     option = ModifierOption(
         group_id=group_id,
-        name=data.name,
+        name=data.name.strip(),
         name_ur=data.name_ur,
         price_delta=data.price_delta,
         is_default=data.is_default,
         is_available=data.is_available,
-        sort_order=data.sort_order,
+        sort_order=sort_order,
     )
     db.add(option)
+    await db.flush()
+    await record_audit_log(db, current_user.restaurant_id, "MODIFIER_OPTION_CREATED", user_id=current_user.id,
+                           resource_type="modifier_option", resource_id=str(option.id),
+                           details={"group": group.name, "name": option.name, "price_delta": str(option.price_delta)})
     await db.commit()
     await db.refresh(option)
-
+    await _announce_menu_change(current_user.restaurant_id, group.item_id, "choices")
     return ModifierOptionResponse.model_validate(option)
 
 
@@ -741,25 +786,76 @@ async def update_modifier_option(
     current_user: User = Depends(require_manager()),
     db: AsyncSession = Depends(get_db),
 ):
-    """Updates modifier option name, price delta, or availability."""
-    query = (
-        select(ModifierOption)
-        .join(ItemModifierGroup, ModifierOption.group_id == ItemModifierGroup.id)
-        .where(
-            ModifierOption.id == option_id,
-            ItemModifierGroup.restaurant_id == current_user.restaurant_id,
-        )
-    )
-    res = await db.execute(query)
-    option = res.scalar_one_or_none()
-    if not option:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Modifier option not found.")
-
+    """Updates modifier option name, price delta, or availability; open menus update live."""
+    option, group = await _own_option(db, option_id, current_user)
     update_dict = data.model_dump(exclude_unset=True)
+    before = {k: str(getattr(option, k)) for k in update_dict}
     for field, value in update_dict.items():
         setattr(option, field, value)
-
+    await record_audit_log(db, current_user.restaurant_id, "MODIFIER_OPTION_UPDATED", user_id=current_user.id,
+                           resource_type="modifier_option", resource_id=str(option.id),
+                           details={"name": option.name, "before": before, "after": {k: str(v) for k, v in update_dict.items()}})
     await db.commit()
     await db.refresh(option)
-
+    await _announce_menu_change(current_user.restaurant_id, group.item_id, "choices")
     return ModifierOptionResponse.model_validate(option)
+
+
+@router.delete("/menu/modifier-options/{option_id}", status_code=status.HTTP_204_NO_CONTENT, tags=["Menu Modifiers"])
+async def delete_modifier_option(
+    option_id: UUID,
+    current_user: User = Depends(require_manager()),
+    db: AsyncSession = Depends(get_db),
+):
+    """Removes a choice. Past orders keep their own copy of the choice name and price."""
+    option, group = await _own_option(db, option_id, current_user)
+    await record_audit_log(db, current_user.restaurant_id, "MODIFIER_OPTION_DELETED", user_id=current_user.id,
+                           resource_type="modifier_option", resource_id=str(option.id),
+                           details={"group": group.name, "name": option.name})
+    await db.delete(option)
+    await db.commit()
+    await _announce_menu_change(current_user.restaurant_id, group.item_id, "choices")
+    return None
+
+
+@router.patch("/menu/modifier-groups/{group_id}", response_model=ModifierGroupResponse, tags=["Menu Modifiers"])
+async def update_modifier_group(
+    group_id: UUID,
+    data: ModifierGroupUpdate,
+    current_user: User = Depends(require_manager()),
+    db: AsyncSession = Depends(get_db),
+):
+    """Rename a choice group or change its rules (single/multiple, required, min/max)."""
+    from app.schemas.menu import normalize_group_rules
+
+    group = await _own_group(db, group_id, current_user)
+    changes = data.model_dump(exclude_unset=True)
+    for k, v in changes.items():
+        setattr(group, k, v)
+    try:
+        normalize_group_rules(group)
+    except ValueError as e:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(e))
+    await record_audit_log(db, current_user.restaurant_id, "MODIFIER_GROUP_UPDATED", user_id=current_user.id,
+                           resource_type="modifier_group", resource_id=str(group.id),
+                           details={k: str(v) for k, v in changes.items()})
+    await db.commit()
+    group = await _own_group(db, group_id, current_user)
+    await _announce_menu_change(current_user.restaurant_id, group.item_id, "choices")
+    return _group_out(group, group.options)
+
+
+@router.delete("/menu/modifier-groups/{group_id}", status_code=status.HTTP_204_NO_CONTENT, tags=["Menu Modifiers"])
+async def delete_modifier_group(
+    group_id: UUID,
+    current_user: User = Depends(require_manager()),
+    db: AsyncSession = Depends(get_db),
+):
+    group = await _own_group(db, group_id, current_user)
+    item_id = group.item_id
+    await record_audit_log(db, current_user.restaurant_id, "MODIFIER_GROUP_DELETED", user_id=current_user.id,
+                           resource_type="modifier_group", resource_id=str(group.id), details={"name": group.name})
+    await db.delete(group)
+    await db.commit()
+    await _announce_menu_change(current_user.restaurant_id, item_id, "choices")
+    return None

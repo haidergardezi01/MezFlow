@@ -144,8 +144,18 @@ export default function CustomerTablePage() {
     };
   }, [tableTokenOrId, language, joinSession, loadSavedIdentity]);
 
+  // Any menu change (new dish, deleted dish, category, choices) reloads the menu shortly after;
+  // the quick patches below make price and sold-out changes appear instantly.
+  const refreshMenuRef = useRef<() => Promise<void>>();
+  const refreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const scheduleMenuRefresh = useCallback(() => {
+    if (refreshTimerRef.current) clearTimeout(refreshTimerRef.current);
+    refreshTimerRef.current = setTimeout(() => refreshMenuRef.current?.(), 300);
+  }, []);
+
   // Real-time WebSocket hook for Menu 86ing & price changes (< 2s)
   const handleRealtimeMenuEvent = useCallback((evt: RealtimeMenuEvent) => {
+    if (evt.event !== "CONNECTED") scheduleMenuRefresh();
     if (evt.event === "ITEM_AVAILABILITY_CHANGED" && evt.item_id) {
       setMenu((prev) => {
         if (!prev) return prev;
@@ -182,7 +192,7 @@ export default function CustomerTablePage() {
         };
       });
     }
-  }, []);
+  }, [scheduleMenuRefresh]);
 
   const refreshMenu = useCallback(async () => {
     if (!tableInfo?.restaurant_id) return;
@@ -191,10 +201,18 @@ export default function CustomerTablePage() {
         `/restaurants/${tableInfo.restaurant_id}/menu?lang=${language}`
       );
       setMenu(menuRes.data);
+      // Keep an open dish pop-up in step with the menu (new choices, new price, or gone)
+      setSelectedDish((open) => {
+        if (!open) return open;
+        const fresh = menuRes.data.categories.flatMap((c) => c.items).find((i) => i.id === open.id);
+        if (!fresh) setIsModalOpen(false);
+        return fresh ?? null;
+      });
     } catch {
       // Quiet background sync
     }
   }, [tableInfo?.restaurant_id, language]);
+  refreshMenuRef.current = refreshMenu;
 
   const { isConnected: isMenuConnected } = useMenuRealtime(
     tableInfo?.restaurant_id,

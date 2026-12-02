@@ -56,7 +56,7 @@ class MenuItem(BaseModel):
         "ItemModifierGroup",
         back_populates="item",
         cascade="all, delete-orphan",
-        order_by="ItemModifierGroup.sort_order",
+        order_by="(ItemModifierGroup.sort_order, ItemModifierGroup.created_at)",
     )
 
 
@@ -79,7 +79,7 @@ class ItemModifierGroup(BaseModel):
         "ModifierOption",
         back_populates="group",
         cascade="all, delete-orphan",
-        order_by="ModifierOption.sort_order",
+        order_by="(ModifierOption.sort_order, ModifierOption.created_at)",
     )
     restaurant = relationship("Restaurant")
 

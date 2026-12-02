@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, useCallback } from "react";
 import { getWebSocketBaseUrl } from "@/lib/ws";
 
 export interface RealtimeMenuEvent {
-  event: "ITEM_AVAILABILITY_CHANGED" | "MENU_ITEM_UPDATED" | "CATEGORY_UPDATED" | "CONNECTED";
+  event: "ITEM_AVAILABILITY_CHANGED" | "MENU_ITEM_UPDATED" | "MENU_ITEM_DELETED" | "CATEGORY_UPDATED" | "CONNECTED";
   item_id?: string;
   category_id?: string;
   is_available?: boolean;
@@ -70,6 +70,8 @@ export function useMenuRealtime(
       ws.onopen = () => {
         setIsConnected(true);
         stopPolling();
+        // Catch up on anything that changed while we were disconnected
+        if (retryCountRef.current > 0) pollFallbackTick();
         retryCountRef.current = 0;
 
         // Keep-alive heartbeat ping every 25 seconds
@@ -117,7 +119,7 @@ export function useMenuRealtime(
         connect();
       }, backoffMs);
     }
-  }, [restaurantId, onEvent, startPolling, stopPolling]);
+  }, [restaurantId, onEvent, startPolling, stopPolling, pollFallbackTick]);
 
   useEffect(() => {
     connect();
