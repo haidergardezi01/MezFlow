@@ -110,14 +110,15 @@ class MenuItemBase(BaseModel):
     sort_order: int = 0
     structured_attributes: Optional[Dict[str, Any]] = None
 
+
+class MenuItemCreate(MenuItemBase):
+    category_id: UUID
+
+    # Checked only on input: a response must never fail because of an old stored value
     @field_validator("kitchen_station", mode="before")
     @classmethod
     def _station(cls, v):
         return normalize_station(v)
-
-
-class MenuItemCreate(MenuItemBase):
-    category_id: UUID
 
 
 class MenuItemUpdate(BaseModel):
@@ -166,14 +167,12 @@ class MenuCategoryBase(BaseModel):
     is_active: bool = True
     default_station: str = "hot_kitchen"
 
+
+class MenuCategoryCreate(MenuCategoryBase):
     @field_validator("default_station", mode="before")
     @classmethod
     def _station(cls, v):
         return normalize_station(v or "hot_kitchen")
-
-
-class MenuCategoryCreate(MenuCategoryBase):
-    pass
 
 
 class MenuCategoryUpdate(BaseModel):

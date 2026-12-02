@@ -17,6 +17,12 @@ def upgrade() -> None:
     for table in ("menu_items", "order_items"):
         for old, new in _MAP.items():
             op.execute(f"UPDATE {table} SET kitchen_station = '{new}' WHERE lower(kitchen_station) = '{old}'")
+        op.execute(f"UPDATE {table} SET kitchen_station = lower(kitchen_station)")
+        # Anything still unknown goes to the hot kitchen so no ticket is lost from the KDS filters
+        op.execute(
+            f"UPDATE {table} SET kitchen_station = 'hot_kitchen' "
+            "WHERE kitchen_station NOT IN ('grill', 'fry', 'hot_kitchen', 'beverage')"
+        )
 
 
 def downgrade() -> None:

@@ -110,3 +110,13 @@ async def test_category_station_is_used_for_new_dishes_and_can_reroute(client: A
     async with TestSessionLocal() as s:
         stations = (await s.execute(select(MenuItem.kitchen_station).where(MenuItem.category_id == uuid.UUID(cat_id)))).scalars().all()
     assert set(stations) == {"fry"}
+
+
+@pytest.mark.asyncio
+async def test_odd_stored_station_does_not_break_the_public_menu(client: AsyncClient):
+    async with TestSessionLocal() as s:
+        cat = (await s.execute(select(MenuCategory).where(MenuCategory.restaurant_id == DEMO_RESTAURANT_A_ID))).scalars().first()
+        s.add(MenuItem(restaurant_id=DEMO_RESTAURANT_A_ID, category_id=cat.id, name="Legacy Oven Dish",
+                       price=Decimal("100"), kitchen_station="tandoor"))
+        await s.commit()
+    assert (await client.get(f"/api/v1/restaurants/{DEMO_RESTAURANT_A_ID}/menu")).status_code == 200
