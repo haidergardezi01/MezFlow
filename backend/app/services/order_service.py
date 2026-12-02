@@ -153,7 +153,9 @@ async def submit_table_order(
 
         order_items_to_create.append((ci, unit_price, total_price))
 
-    tax_amount = (subtotal * Decimal(str(restaurant.tax_rate or 0)) / 100).quantize(Decimal("0.01"))
+    # Tax and service charge are applied once, on the table's final bill (billing_service),
+    # so every order shows the same food total the bill starts from.
+    tax_amount = Decimal("0.00")
     total_amount = subtotal + tax_amount
 
     # 6. Create Order Record

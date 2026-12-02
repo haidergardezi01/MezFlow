@@ -99,12 +99,16 @@ async def join_session(
 )
 async def fetch_cart(
     session_id: UUID,
+    x_diner_id: UUID = Depends(_parse_diner_id),
     db: AsyncSession = Depends(get_db),
 ):
     """
     Returns live shared cart with per-diner item attribution and server-authoritative totals.
-    (FR-M3-03, NFR-06)
+    Only diners at this table can read it. (FR-M3-03, NFR-06)
     """
+    diner = (await db.execute(select(Diner).where(Diner.id == x_diner_id))).scalar_one_or_none()
+    if not diner or diner.session_id != session_id:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Only diners at this table can see its cart.")
     return await get_authoritative_cart(db, session_id)
 
 
@@ -236,7 +240,11 @@ async def submit_order(
 )
 async def list_orders(
     session_id: UUID,
+    x_diner_id: UUID = Depends(_parse_diner_id),
     db: AsyncSession = Depends(get_db),
 ):
-    """Returns all orders submitted in this table session with live progress."""
+    """Returns all orders submitted in this table session with live progress (diners of this table only)."""
+    diner = (await db.execute(select(Diner).where(Diner.id == x_diner_id))).scalar_one_or_none()
+    if not diner or diner.session_id != session_id:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Only diners at this table can see its orders.")
     return await get_session_orders(db, session_id)

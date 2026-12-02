@@ -103,7 +103,7 @@ async def test_multi_diner_joining_same_session(
     assert data2["current_diner"]["is_host"] is False
 
     # Check cart diner list has both diners
-    cart_res = await client.get(f"/api/v1/sessions/{session_id}/cart")
+    cart_res = await client.get(f"/api/v1/sessions/{session_id}/cart", headers={"X-Diner-ID": data2["current_diner"]["id"]})
     assert cart_res.status_code == 200
     diner_names = [d["display_name"] for d in cart_res.json()["diners"]]
     assert "Sail" in diner_names
@@ -312,7 +312,7 @@ async def test_order_submission_and_status_tracking(
     order_id = order["id"]
 
     # 2. Verify Session Orders list
-    orders_res = await client.get(f"/api/v1/sessions/{session_id}/orders")
+    orders_res = await client.get(f"/api/v1/sessions/{session_id}/orders", headers=headers)
     assert orders_res.status_code == 200
     assert any(o["id"] == order_id for o in orders_res.json())
 
@@ -398,7 +398,7 @@ async def test_concurrent_cart_mutations_and_race_prevention(
         assert r.status_code == 201
 
     # Authoritative cart has total quantity = 4
-    cart_res = await client.get(f"/api/v1/sessions/{session_id}/cart")
+    cart_res = await client.get(f"/api/v1/sessions/{session_id}/cart", headers={"X-Diner-ID": diner_ids[0]})
     assert cart_res.json()["item_count"] == 4
 
     # 5. Double-submission test: Two diners hit submit concurrently

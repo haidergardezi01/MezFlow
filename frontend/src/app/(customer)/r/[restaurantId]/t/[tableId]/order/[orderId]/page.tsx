@@ -467,11 +467,14 @@ export default function OrderTrackingPage() {
               </div>
             )}
             <div className="flex justify-between text-sm font-black text-white pt-1 border-t border-surface-border/50">
-              <span>{isUrdu ? "کل ادا شدہ رقم" : "Total Amount"}</span>
+              <span>{isUrdu ? "اس آرڈر کی رقم" : "Order total"}</span>
               <span className="text-brand-400">
                 {order.currency} {formattedTotal}
               </span>
             </div>
+            <p className="text-[11px] text-slate-500">
+              {isUrdu ? "ٹیکس اور سروس چارج آخری بل میں شامل ہوں گے۔" : "Tax and service charge are added once on your final bill."}
+            </p>
           </div>
         </div>
 

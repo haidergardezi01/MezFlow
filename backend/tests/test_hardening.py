@@ -241,3 +241,60 @@ def test_table_feed_requires_a_diner_of_that_table():
         with pytest.raises(WebSocketDisconnect):
             with tc.websocket_connect(f"/ws/sessions/{uuid.uuid4()}?diner_id={uuid.uuid4()}") as ws:
                 ws.receive_text()
+
+
+# --- Module 3: only the table's own diners touch its cart and orders ---------------
+
+@pytest.mark.asyncio
+async def test_stranger_cannot_read_or_change_another_tables_cart(client: AsyncClient):
+    t1, _ = await _new_table()
+    t2, _ = await _new_table()
+    dish_id, _ = await _new_dish()
+    sid, did = await _join(client, t1, "Owner")
+    _, stranger = await _join(client, t2, "Stranger")
+    cart = (await _add(client, sid, did, dish_id)).json()
+    line = cart["items"][0]["id"]
+    s_hdr = {"X-Diner-ID": stranger}
+    assert (await client.get(f"/api/v1/sessions/{sid}/cart", headers=s_hdr)).status_code == 403
+    assert (await client.patch(f"/api/v1/sessions/{sid}/cart/items/{line}", headers=s_hdr, json={"quantity": 9})).status_code == 403
+    assert (await client.delete(f"/api/v1/sessions/{sid}/cart/items/{line}", headers=s_hdr)).status_code == 403
+    assert (await client.delete(f"/api/v1/sessions/{sid}/cart", headers=s_hdr)).status_code == 403
+    assert (await client.get(f"/api/v1/sessions/{sid}/cart")).status_code == 400  # no diner header
+    # A friend at the same table can still edit the shared cart
+    _, friend = await _join(client, t1, "Friend")
+    ok = await client.patch(f"/api/v1/sessions/{sid}/cart/items/{line}", headers={"X-Diner-ID": friend}, json={"quantity": 2})
+    assert ok.status_code == 200 and ok.json()["items"][0]["quantity"] == 2
+
+
+@pytest.mark.asyncio
+async def test_order_details_only_for_its_table_or_its_staff(client: AsyncClient):
+    t1, _ = await _new_table()
+    t2, _ = await _new_table()
+    dish_id, _ = await _new_dish()
+    sid, did = await _join(client, t1)
+    _, stranger = await _join(client, t2, "Stranger")
+    await _add(client, sid, did, dish_id)
+    oid = (await _submit(client, sid, did)).json()["id"]
+    assert (await client.get(f"/api/v1/orders/{oid}")).status_code == 404
+    assert (await client.get(f"/api/v1/orders/{oid}", headers={"X-Diner-ID": stranger})).status_code == 404
+    assert (await client.get(f"/api/v1/orders/{oid}", headers={"X-Diner-ID": did})).status_code == 200
+    assert (await client.get(f"/api/v1/orders/{oid}", headers=await _login(client, "kitchen@mezflow.com", "kitchen123"))).status_code == 200
+    assert (await client.get(f"/api/v1/orders/{oid}", headers=await _login(client, "manager-b@mezflow.com", "manager123"))).status_code == 404
+    assert (await client.get(f"/api/v1/sessions/{sid}/orders", headers={"X-Diner-ID": stranger})).status_code == 403
+    assert (await client.get(f"/api/v1/sessions/{sid}/orders", headers={"X-Diner-ID": did})).status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_cart_is_frozen_after_the_bill_is_paid(client: AsyncClient):
+    token, _ = await _new_table()
+    dish_id, _ = await _new_dish()
+    sid, did = await _join(client, token)
+    await _add(client, sid, did, dish_id)
+    oid = (await _submit(client, sid, did)).json()["id"]
+    kh = await _login(client, "kitchen@mezflow.com", "kitchen123")
+    for _ in range(3):
+        await client.patch(f"/api/v1/kds/orders/{oid}/bump", headers=kh, json={})
+    mh = await _login(client, "manager@mezflow.com", "manager123")
+    assert (await client.post(f"/api/v1/billing/sessions/{sid}/pay", headers=mh, json={"method": "card"})).status_code == 200
+    assert (await _add(client, sid, did, dish_id)).status_code == 400
+    assert (await client.delete(f"/api/v1/sessions/{sid}/cart", headers={"X-Diner-ID": did})).status_code == 400

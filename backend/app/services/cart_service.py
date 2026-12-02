@@ -249,6 +249,22 @@ async def add_item_to_cart(
     return cart
 
 
+async def _require_open_cart(db: AsyncSession, session_id: UUID, diner_id: UUID) -> Diner:
+    """Only a diner who joined this table can change its cart, and only while it is open."""
+    diner = (await db.execute(select(Diner).where(Diner.id == diner_id))).scalar_one_or_none()
+    if not diner or diner.session_id != session_id:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Only diners at this table can change its cart.")
+    session = (await db.execute(select(TableSession).where(TableSession.id == session_id))).scalar_one_or_none()
+    if not session:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Session not found.")
+    if session.status == SessionStatus.SUBMITTING:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Order is being sent to the kitchen. Try again in a moment.")
+    if session.status in (SessionStatus.COMPLETED, SessionStatus.CLOSED):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="This dining session has ended.")
+    return diner
+
+
+
 async def update_cart_item(
     db: AsyncSession,
     session_id: UUID,
@@ -267,9 +283,8 @@ async def update_cart_item(
     if not cart_item:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Cart item not found.")
 
-    diner_res = await db.execute(select(Diner).where(Diner.id == diner_id))
-    diner = diner_res.scalar_one_or_none()
-    actor_name = diner.display_name if diner else "Someone"
+    diner = await _require_open_cart(db, session_id, diner_id)
+    actor_name = diner.display_name
 
     if quantity is not None:
         if quantity <= 0:
@@ -314,9 +329,8 @@ async def remove_cart_item(
     if not cart_item:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Cart item not found.")
 
-    diner_res = await db.execute(select(Diner).where(Diner.id == diner_id))
-    diner = diner_res.scalar_one_or_none()
-    actor_name = diner.display_name if diner else "Someone"
+    diner = await _require_open_cart(db, session_id, diner_id)
+    actor_name = diner.display_name
 
     await db.delete(cart_item)
     await db.commit()
@@ -343,9 +357,8 @@ async def clear_cart(
     diner_id: UUID,
 ) -> CartResponse:
     """Empties the collective cart."""
-    diner_res = await db.execute(select(Diner).where(Diner.id == diner_id))
-    diner = diner_res.scalar_one_or_none()
-    actor_name = diner.display_name if diner else "Someone"
+    diner = await _require_open_cart(db, session_id, diner_id)
+    actor_name = diner.display_name
 
     del_stmt = delete(CartItem).where(CartItem.session_id == session_id)
     await db.execute(del_stmt)

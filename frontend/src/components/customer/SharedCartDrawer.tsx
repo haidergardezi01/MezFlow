@@ -309,11 +309,14 @@ export function SharedCartDrawer({
                 </div>
               )}
               <div className="flex justify-between text-sm font-black text-white pt-1 border-t border-surface-border/50">
-                <span>{isUrdu ? "کل واجب الادا رقم" : "Grand Total"}</span>
+                <span>{isUrdu ? "کارٹ کی رقم" : "Cart total"}</span>
                 <span className="text-brand-400">
                   {currency} {formattedTotal}
                 </span>
               </div>
+              <p className="text-[11px] text-slate-500">
+                {isUrdu ? "ٹیکس اور سروس چارج آخری بل میں شامل ہوں گے۔" : "Tax and service charge are added on the final bill."}
+              </p>
             </div>
 
             {/* Submit Order Primary Button */}
