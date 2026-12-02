@@ -734,7 +734,8 @@ async def forgot_password(
 
     now = datetime.now(timezone.utc)
     latest = (await db.execute(
-        select(func.max(PasswordResetCode.created_at)).where(PasswordResetCode.user_id.in_([u.id for u in users]))
+        select(func.max(PasswordResetCode.created_at)).where(
+            PasswordResetCode.user_id.in_([u.id for u in users]), PasswordResetCode.purpose == "reset")
     )).scalar()
     if latest and (now - latest).total_seconds() < settings.SIGNUP_CODE_RESEND_SECONDS:
         wait = settings.SIGNUP_CODE_RESEND_SECONDS - int((now - latest).total_seconds())
@@ -745,11 +746,13 @@ async def forgot_password(
         # Only the newest code works
         await db.execute(
             update(PasswordResetCode)
-            .where(PasswordResetCode.user_id == user.id, PasswordResetCode.used_at.is_(None))
+            .where(PasswordResetCode.user_id == user.id, PasswordResetCode.used_at.is_(None),
+                   PasswordResetCode.purpose == "reset")
             .values(used_at=now)
         )
         db.add(PasswordResetCode(
             user_id=user.id,
+            purpose="reset",
             code_hash=hash_signup_code(str(user.id), code),
             expires_at=now + timedelta(minutes=settings.PASSWORD_RESET_EXPIRE_MINUTES),
         ))
@@ -795,7 +798,8 @@ async def reset_password(
     for user in await _password_users(db, clean_email):
         row = (await db.execute(
             select(PasswordResetCode)
-            .where(PasswordResetCode.user_id == user.id, PasswordResetCode.used_at.is_(None), PasswordResetCode.expires_at > now)
+            .where(PasswordResetCode.user_id == user.id, PasswordResetCode.used_at.is_(None),
+                   PasswordResetCode.expires_at > now, PasswordResetCode.purpose == "reset")
             .order_by(desc(PasswordResetCode.created_at))
             .limit(1)
         )).scalar_one_or_none()
@@ -832,6 +836,102 @@ async def reset_password(
         resource_id=str(user.id),
         ip_address=ip,
     )
+    await db.commit()
+    return _token_response(user, user.restaurant_id)
+
+
+# -----------------------------------------------------------------------------
+# Sign in with an e-mailed code (no password)
+# -----------------------------------------------------------------------------
+GENERIC_LOGIN_CODE_SENT = "If this email has a MezFlow account, a 6-digit sign-in code is on its way. It expires in 10 minutes."
+LOGIN_CODE_MINUTES = 10
+
+
+def _login_hash(user_id, code: str) -> str:
+    return hash_signup_code(f"login:{user_id}", code)
+
+
+async def _code_users(db: AsyncSession, email: str) -> List[User]:
+    res = await db.execute(
+        select(User).options(selectinload(User.profile))
+        .where(func.lower(User.email) == email, User.is_active.is_(True), User.role != UserRole.CUSTOMER)
+    )
+    return list(res.scalars().all())
+
+
+@router.post("/login-code/request", tags=["Authentication"], summary="E-mail a one-time sign-in code")
+async def request_login_code(data: ForgotPasswordRequest, request: Request, db: AsyncSession = Depends(get_db)):
+    """Same answer whether or not the e-mail is registered, so it cannot be used to discover accounts."""
+    clean_email = data.email.strip().lower()
+    ip = _get_client_ip(request)
+    rate_limit.check(f"login-code:{ip}", limit=5)
+    sent = {"success": True, "message": GENERIC_LOGIN_CODE_SENT, "email": clean_email, "debug_code": None}
+    users = await _code_users(db, clean_email)
+    if len(users) != 1:
+        # 0: unknown. >1: the same e-mail runs several restaurants; a code could not say which one.
+        return sent
+    user = users[0]
+    now = datetime.now(timezone.utc)
+    latest = (await db.execute(
+        select(func.max(PasswordResetCode.created_at)).where(
+            PasswordResetCode.user_id == user.id, PasswordResetCode.purpose == "login")
+    )).scalar()
+    if latest and (now - latest).total_seconds() < settings.SIGNUP_CODE_RESEND_SECONDS:
+        wait = settings.SIGNUP_CODE_RESEND_SECONDS - int((now - latest).total_seconds())
+        raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail=f"A code was just sent. Please wait {wait} seconds before asking again.")
+    code = f"{secrets.randbelow(900000) + 100000}"
+    await db.execute(
+        update(PasswordResetCode)
+        .where(PasswordResetCode.user_id == user.id, PasswordResetCode.used_at.is_(None), PasswordResetCode.purpose == "login")
+        .values(used_at=now)
+    )
+    db.add(PasswordResetCode(user_id=user.id, purpose="login", code_hash=_login_hash(user.id, code),
+                             expires_at=now + timedelta(minutes=LOGIN_CODE_MINUTES)))
+    await record_audit_log(db=db, restaurant_id=user.restaurant_id, user_id=user.id, action="LOGIN_CODE_REQUESTED",
+                           resource_type="session", resource_id=str(user.id), ip_address=ip)
+    try:
+        await notify.send_code_email(clean_email, purpose="login", code=code, minutes=LOGIN_CODE_MINUTES)
+    except notify.NotifyError:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Could not send the email right now. Please try again shortly.")
+    await db.commit()
+    if settings.ENVIRONMENT == "test":
+        sent["debug_code"] = code
+    return sent
+
+
+@router.post("/login-code/verify", response_model=TokenResponse, tags=["Authentication"], summary="Sign in with the e-mailed code")
+async def verify_login_code(data: SignupVerifyRequest, request: Request, db: AsyncSession = Depends(get_db)):
+    clean_email = data.email.strip().lower()
+    ip = _get_client_ip(request)
+    rate_limit.check(f"login-code-verify:{ip}", limit=20)
+    bad = HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="This code is wrong or has expired. Please request a new one.")
+    users = await _code_users(db, clean_email)
+    if len(users) != 1:
+        raise bad
+    user = users[0]
+    now = datetime.now(timezone.utc)
+    row = (await db.execute(
+        select(PasswordResetCode)
+        .where(PasswordResetCode.user_id == user.id, PasswordResetCode.used_at.is_(None),
+               PasswordResetCode.expires_at > now, PasswordResetCode.purpose == "login")
+        .order_by(desc(PasswordResetCode.created_at)).limit(1)
+    )).scalar_one_or_none()
+    if not row:
+        raise bad
+    row.attempts += 1
+    if not secrets.compare_digest(row.code_hash, _login_hash(user.id, data.code)):
+        left = settings.SIGNUP_CODE_MAX_ATTEMPTS - row.attempts
+        if left <= 0:
+            row.used_at = now
+        await db.commit()
+        if left > 0:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Incorrect code. {left} attempt(s) left.")
+        raise bad
+    row.used_at = now
+    user.failed_login_attempts = 0
+    user.locked_until = None  # proving the inbox is stronger than a password; clears a password lockout
+    await record_audit_log(db=db, restaurant_id=user.restaurant_id, user_id=user.id, action="USER_LOGIN_EMAIL_CODE",
+                           resource_type="session", resource_id=str(user.id), details={"role": user.role.value}, ip_address=ip)
     await db.commit()
     return _token_response(user, user.restaurant_id)
 

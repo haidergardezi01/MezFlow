@@ -150,3 +150,61 @@ async def test_manager_sets_staff_password_only_in_own_restaurant(client):
     kitchen = (await _login(client, "kitchen@mezflow.com", "kitchen123")).json()["access_token"]
     forbidden = await client.patch(f"{API}/staff/{chef['id']}/password", json={"password": "Whatever123"}, headers={"Authorization": f"Bearer {kitchen}"})
     assert forbidden.status_code == 403
+
+
+# --- Module 1: sign in with an e-mailed code -----------------------------------------
+
+@pytest.mark.asyncio
+async def test_email_code_sign_in(client, monkeypatch):
+    from app.services import notify as notify_mod
+    sent = []
+
+    async def fake_send(to, subject, body, html=None):
+        sent.append({"to": to, "subject": subject, "body": body})
+
+    monkeypatch.setattr(notify_mod, "send_email", fake_send)
+    res = await client.post("/api/v1/auth/login-code/request", json={"email": "Kitchen@MezFlow.com"})
+    assert res.status_code == 200 and sent and sent[0]["to"] == "kitchen@mezflow.com"
+    assert "sign-in code" in sent[0]["subject"]
+    code = res.json()["debug_code"]
+    wrong = "000000" if code != "000000" else "111111"
+    bad = await client.post("/api/v1/auth/login-code/verify", json={"email": "kitchen@mezflow.com", "code": wrong})
+    assert bad.status_code == 400 and "attempt" in bad.json()["detail"]
+    ok = await client.post("/api/v1/auth/login-code/verify", json={"email": "kitchen@mezflow.com", "code": code})
+    assert ok.status_code == 200 and ok.json()["role"] == "kitchen_staff"
+    # Single use
+    again = await client.post("/api/v1/auth/login-code/verify", json={"email": "kitchen@mezflow.com", "code": code})
+    assert again.status_code == 400
+
+
+@pytest.mark.asyncio
+async def test_login_code_cannot_reset_password_and_vice_versa(client, monkeypatch):
+    from app.services import notify as notify_mod
+
+    async def fake_send(to, subject, body, html=None):
+        pass
+
+    monkeypatch.setattr(notify_mod, "send_email", fake_send)
+    monkeypatch.setattr(settings, "SIGNUP_CODE_RESEND_SECONDS", 0)
+    login_code = (await client.post("/api/v1/auth/login-code/request", json={"email": "manager@mezflow.com"})).json()["debug_code"]
+    r = await client.post("/api/v1/auth/reset-password", json={"email": "manager@mezflow.com", "code": login_code, "new_password": "Hijack12345"})
+    assert r.status_code == 400
+    reset_code = (await client.post("/api/v1/auth/forgot-password", json={"email": "manager@mezflow.com"})).json()["debug_code"]
+    v = await client.post("/api/v1/auth/login-code/verify", json={"email": "manager@mezflow.com", "code": reset_code})
+    assert v.status_code == 400
+    # The real login code still works afterwards
+    assert (await client.post("/api/v1/auth/login-code/verify", json={"email": "manager@mezflow.com", "code": login_code})).status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_login_code_reveals_nothing_and_skips_disabled_accounts(client, monkeypatch):
+    from app.services import notify as notify_mod
+    sent = []
+
+    async def fake_send(to, subject, body, html=None):
+        sent.append(to)
+
+    monkeypatch.setattr(notify_mod, "send_email", fake_send)
+    unknown = await client.post("/api/v1/auth/login-code/request", json={"email": "nobody-here@example.com"})
+    assert unknown.status_code == 200 and unknown.json()["debug_code"] is None and not sent
+    assert (await client.post("/api/v1/auth/login-code/request", json={"email": "not-an-email"})).status_code == 422

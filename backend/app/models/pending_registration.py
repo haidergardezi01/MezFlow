@@ -25,3 +25,5 @@ class PasswordResetCode(BaseModel):
     expires_at = Column(DateTime(timezone=True), nullable=False)
     attempts = Column(Integer, default=0, nullable=False)
     used_at = Column(DateTime(timezone=True), nullable=True)
+    # "reset" = forgot password, "login" = sign in with an e-mailed code; one never works for the other
+    purpose = Column(String(10), nullable=False, default="reset", server_default="reset", index=True)

@@ -34,6 +34,9 @@ export default function LoginPage() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
+  const [mode, setMode] = useState<"password" | "code">("password");
+  const [codeSent, setCodeSent] = useState(false);
+  const [loginCode, setLoginCode] = useState("");
 
   interface SavedProfile {
     email: string;
@@ -89,6 +92,53 @@ export default function LoginPage() {
     }
   };
 
+  // Shared by password login and e-mailed code login
+  const completeLogin = (data: any, who: string) => {
+      rememberThisDevice(rememberMe);
+      setAuth(data.access_token, {
+        id: data.user_id,
+        restaurant_id: data.restaurant_id,
+        role: data.role,
+        is_active: true,
+        is_verified: true,
+        profile: {
+          id: data.user_id,
+          display_name: data.display_name || "Staff Member",
+          preferred_language: data.preferred_language || "en",
+          push_notifications_enabled: true,
+        },
+      });
+
+      // Save real profile for fast multi-tenant switching on this device
+      if (typeof window !== "undefined") {
+        try {
+          const raw = localStorage.getItem("mezflow_saved_profiles");
+          let list: SavedProfile[] = raw ? JSON.parse(raw) : [];
+          list = list.filter((p) => p.email.toLowerCase() !== who.toLowerCase());
+          list.unshift({
+            email: who,
+            displayName: data.display_name || who.split("@")[0],
+            role: data.role,
+            restaurant_id: data.restaurant_id,
+          });
+          localStorage.setItem("mezflow_saved_profiles", JSON.stringify(list.slice(0, 4)));
+        } catch (e) {}
+      }
+
+      setSuccessMsg(
+        isUrdu
+          ? "لاگ ان کامیاب! کنسول پر منتقل ہو رہے ہیں..."
+          : "Welcome back! Directing to your workspace..."
+      );
+
+      setTimeout(() => {
+        // Back to the page that sent them here (e.g. /kds), same-site paths only
+        const next = new URLSearchParams(window.location.search).get("next");
+        if (next && next.startsWith("/") && !next.startsWith("//")) router.push(next);
+        else handleRoleRedirect(data.role);
+      }, 700);
+  };
+
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!email.trim() || !password) {
@@ -118,50 +168,7 @@ export default function LoginPage() {
         password,
       });
 
-      const data = res.data;
-      rememberThisDevice(rememberMe);
-      setAuth(data.access_token, {
-        id: data.user_id,
-        restaurant_id: data.restaurant_id,
-        role: data.role,
-        is_active: true,
-        is_verified: true,
-        profile: {
-          id: data.user_id,
-          display_name: data.display_name || "Staff Member",
-          preferred_language: data.preferred_language || "en",
-          push_notifications_enabled: true,
-        },
-      });
-
-      // Save real profile for fast multi-tenant switching on this device
-      if (typeof window !== "undefined") {
-        try {
-          const raw = localStorage.getItem("mezflow_saved_profiles");
-          let list: SavedProfile[] = raw ? JSON.parse(raw) : [];
-          list = list.filter((p) => p.email.toLowerCase() !== email.trim().toLowerCase());
-          list.unshift({
-            email: email.trim(),
-            displayName: data.display_name || email.trim().split("@")[0],
-            role: data.role,
-            restaurant_id: data.restaurant_id,
-          });
-          localStorage.setItem("mezflow_saved_profiles", JSON.stringify(list.slice(0, 4)));
-        } catch (e) {}
-      }
-
-      setSuccessMsg(
-        isUrdu
-          ? "لاگ ان کامیاب! کنسول پر منتقل ہو رہے ہیں..."
-          : "Welcome back! Directing to your workspace..."
-      );
-
-      setTimeout(() => {
-        // Back to the page that sent them here (e.g. /kds), same-site paths only
-        const next = new URLSearchParams(window.location.search).get("next");
-        if (next && next.startsWith("/") && !next.startsWith("//")) router.push(next);
-        else handleRoleRedirect(data.role);
-      }, 700);
+      completeLogin(res.data, email.trim());
     } catch (err: any) {
       setError(
         err.message ||
@@ -169,6 +176,53 @@ export default function LoginPage() {
             ? "غلط ای میل یا پاس ورڈ۔ براہ کرم دوبارہ کوشش کریں۔"
             : "Invalid credentials. Please verify your email and password.")
       );
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const validEmail = () => {
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email.trim())) {
+      setError(isUrdu ? "ای میل درست نہیں ہے۔ مثال: name@gmail.com" : "Email address is not valid. Please check it (e.g. name@gmail.com).");
+      return false;
+    }
+    return true;
+  };
+
+  const handleSendLoginCode = async (e?: React.FormEvent) => {
+    e?.preventDefault();
+    if (!validEmail()) return;
+    setError(null);
+    setLoading(true);
+    try {
+      await apiClient.post("/auth/login-code/request", { email: email.trim() });
+      setCodeSent(true);
+      setSuccessMsg(
+        isUrdu
+          ? "اگر اس ای میل پر اکاؤنٹ ہے تو 6 ہندسوں کا کوڈ بھیج دیا گیا ہے (10 منٹ)۔"
+          : "If this email has an account, a 6-digit code is on its way. It works for 10 minutes."
+      );
+    } catch (err: any) {
+      setError(err.message);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleVerifyLoginCode = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!/^\d{6}$/.test(loginCode)) {
+      setError(isUrdu ? "کوڈ 6 ہندسوں کا ہونا چاہیے۔" : "The code must be exactly 6 digits.");
+      return;
+    }
+    setError(null);
+    setSuccessMsg(null);
+    setLoading(true);
+    try {
+      const res = await apiClient.post("/auth/login-code/verify", { email: email.trim(), code: loginCode });
+      completeLogin(res.data, email.trim());
+    } catch (err: any) {
+      setError(err.message);
     } finally {
       setLoading(false);
     }
@@ -324,6 +378,65 @@ export default function LoginPage() {
           )}
 
           {/* Clean SaaS Sign In Form */}
+          {mode === "code" ? (
+            <form onSubmit={codeSent ? handleVerifyLoginCode : handleSendLoginCode} onChange={() => setError(null)} className="space-y-4 relative">
+              <div>
+                <label htmlFor="code-email" className="block text-xs font-medium text-slate-300 mb-1.5">
+                  {isUrdu ? "کاروباری ای میل" : "Business Email"}
+                </label>
+                <input
+                  id="code-email"
+                  type="email"
+                  autoComplete="email"
+                  value={email}
+                  disabled={codeSent}
+                  onChange={(e) => setEmail(e.target.value.toLowerCase())}
+                  placeholder="manager@restaurant.com"
+                  className="w-full bg-surface-dark border border-surface-border rounded-xl px-3.5 py-2.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-brand-500 disabled:opacity-60"
+                />
+              </div>
+              {codeSent && (
+                <div>
+                  <label htmlFor="login-code" className="block text-xs font-medium text-slate-300 mb-1.5">
+                    {isUrdu ? "ای میل پر آیا کوڈ" : "6-digit code from your email"}
+                  </label>
+                  <input
+                    id="login-code"
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
+                    maxLength={6}
+                    value={loginCode}
+                    onChange={(e) => setLoginCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
+                    placeholder="••••••"
+                    className="w-full bg-surface-dark border border-surface-border rounded-xl px-3.5 py-2.5 text-lg tracking-[0.5em] text-center text-white placeholder-slate-600 focus:outline-none focus:border-brand-500"
+                  />
+                  <div className="flex justify-between mt-1.5 text-[11px]">
+                    <button type="button" onClick={() => { setCodeSent(false); setLoginCode(""); setSuccessMsg(null); }} className="text-slate-400 hover:text-white">
+                      {isUrdu ? "ای میل بدلیں" : "Change email"}
+                    </button>
+                    <button type="button" disabled={loading} onClick={() => handleSendLoginCode()} className="text-brand-400 hover:text-brand-300">
+                      {isUrdu ? "کوڈ دوبارہ بھیجیں" : "Send a new code"}
+                    </button>
+                  </div>
+                </div>
+              )}
+              <label className="flex items-center gap-2 cursor-pointer text-xs text-slate-400 select-none">
+                <input type="checkbox" checked={rememberMe} onChange={(e) => setRememberMe(e.target.checked)} className="rounded w-3.5 h-3.5" />
+                <span>{isUrdu ? "مجھے یاد رکھیں" : "Remember this device"}</span>
+              </label>
+              <button
+                type="submit"
+                disabled={loading}
+                className="w-full bg-brand-500 hover:bg-brand-600 disabled:opacity-50 text-white font-bold py-3 px-4 rounded-xl text-xs flex items-center justify-center gap-2"
+              >
+                {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <ArrowRight className="w-4 h-4" />}
+                <span>{codeSent ? (isUrdu ? "سائن ان کریں" : "Sign in with code") : isUrdu ? "کوڈ بھیجیں" : "Email me a sign-in code"}</span>
+              </button>
+              <button type="button" onClick={() => { setMode("password"); setCodeSent(false); setLoginCode(""); setError(null); setSuccessMsg(null); }} className="w-full text-[11px] text-slate-400 hover:text-white">
+                {isUrdu ? "پاس ورڈ سے سائن ان کریں" : "Use my password instead"}
+              </button>
+            </form>
+          ) : (
           <form onSubmit={handleLogin} onChange={() => setError(null)} className="space-y-4 relative">
             {/* Business Email */}
             <div>
@@ -426,7 +539,11 @@ export default function LoginPage() {
                 </>
               )}
             </button>
+            <button type="button" onClick={() => { setMode("code"); setError(null); setSuccessMsg(null); }} className="w-full text-[11px] text-slate-400 hover:text-white">
+              {isUrdu ? "پاس ورڈ کے بغیر، ای میل کوڈ سے سائن ان کریں" : "No password? Email me a sign-in code"}
+            </button>
           </form>
+          )}
 
           {/* Saved Real Profiles on this device */}
           {savedProfiles.length > 0 && (

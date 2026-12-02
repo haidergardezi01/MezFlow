@@ -92,8 +92,14 @@ async def send_code_email(to: str, *, purpose: str, code: str, minutes: int) -> 
             "We received a request to reset your MezFlow password. Enter this code to choose a new one.",
             "If you did not ask to reset your password, ignore this email. Your password stays the same.",
         ),
+        "login": (
+            "Your sign-in code",
+            "Enter this code on the MezFlow sign-in page to open your workspace. No password needed.",
+            "If you did not try to sign in, ignore this email. Nobody can sign in without this code.",
+        ),
     }
     heading, intro, footer = copy[purpose]
-    subject = f"{code} is your MezFlow {'verification' if purpose == 'signup' else 'password reset'} code"
+    kind = {"signup": "verification", "reset": "password reset", "login": "sign-in"}[purpose]
+    subject = f"{code} is your MezFlow {kind} code"
     text = f"{heading}\n\n{intro}\n\nYour code: {code}\n\nThis code expires in {minutes} minutes. Never share it with anyone.\n\n{footer}\n\n- MezFlow"
     await send_email(to, subject, text, html=_code_html(heading, intro, code, minutes, footer))
