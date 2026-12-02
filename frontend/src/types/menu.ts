@@ -29,6 +29,7 @@ export interface StructuredAttributes {
   texture?: string;
   portion_size?: string;
   ingredients?: string[];
+  shared?: string[];
 }
 
 export interface MenuItem {

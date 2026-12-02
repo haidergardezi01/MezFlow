@@ -41,6 +41,11 @@ class Settings(BaseSettings):
     SMTP_FROM: Optional[str] = None
     SMTP_FROM_NAME: str = "MezFlow"
 
+    # "Explain this dish" (optional). Without a key the restaurant's own details are shown as written.
+    AI_PROVIDER: Optional[str] = "gemini"
+    AI_API_KEY: Optional[str] = None
+    AI_MODEL: Optional[str] = None
+
     # PostgreSQL Database
     POSTGRES_SERVER: str = "localhost"
     POSTGRES_PORT: int = 5433

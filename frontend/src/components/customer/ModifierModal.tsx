@@ -4,6 +4,7 @@ import React, { useState, useEffect, useMemo } from "react";
 import { MenuItem, ModifierGroup, ModifierOption, SelectedModifier } from "@/types/menu";
 import { X, Check, Plus, Minus, AlertCircle, Sparkles, Clock, Flame, ShieldCheck, Leaf } from "lucide-react";
 import { getDishImage } from "@/lib/dishImages";
+import { ExplainDish } from "@/components/customer/ExplainDish";
 
 interface ModifierModalProps {
   item: MenuItem | null;
@@ -249,6 +250,8 @@ export function ModifierModal({
               <span>{validationError}</span>
             </div>
           )}
+
+          <ExplainDish restaurantId={item.restaurant_id} itemId={item.id} language={isUrdu ? "ur" : "en"} />
 
           {/* Modifier Groups */}
           {item.modifier_groups?.map((group) => {

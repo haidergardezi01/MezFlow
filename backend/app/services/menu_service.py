@@ -27,8 +27,17 @@ from app.schemas.menu import (
 from app.services.realtime import menu_connection_manager
 
 
+def public_details(attrs):
+    """Only the dish facts the manager ticked as shared are visible outside the console."""
+    from app.services.dish_explainer import shared_details
+    if not attrs:
+        return attrs
+    visible = shared_details(attrs)
+    return {**visible, "shared": list(visible)}
+
+
 async def get_public_menu(
-    db: AsyncSession, restaurant_id: UUID, lang: str = "en"
+    db: AsyncSession, restaurant_id: UUID, lang: str = "en", full_details: bool = False
 ) -> PublicMenuResponse:
     """Fetches full hierarchical public menu with categories, items, and modifier groups."""
     rest_query = select(Restaurant).where(Restaurant.id == restaurant_id)
@@ -102,7 +111,7 @@ async def get_public_menu(
                     kitchen_station=item.kitchen_station,
                     dietary_tags=item.dietary_tags or [],
                     sort_order=item.sort_order,
-                    structured_attributes=item.structured_attributes,
+                    structured_attributes=item.structured_attributes if full_details else public_details(item.structured_attributes),
                     modifier_groups=group_responses,
                     created_at=item.created_at,
                 )
@@ -134,8 +143,7 @@ async def get_public_menu(
 
 
 async def get_menu_item_detail(
-    db: AsyncSession, restaurant_id: UUID, item_id: UUID
-) -> MenuItemDetailResponse:
+    db: AsyncSession, restaurant_id: UUID, item_id: UUID, full_details: bool = False) -> MenuItemDetailResponse:
     """Fetches a single menu item with complete modifier groups and options."""
     query = (
         select(MenuItem)
@@ -193,7 +201,7 @@ async def get_menu_item_detail(
         kitchen_station=item.kitchen_station,
         dietary_tags=item.dietary_tags or [],
         sort_order=item.sort_order,
-        structured_attributes=item.structured_attributes,
+        structured_attributes=item.structured_attributes if full_details else public_details(item.structured_attributes),
         modifier_groups=group_responses,
         created_at=item.created_at,
     )
@@ -205,8 +213,7 @@ async def search_menu_items(
     q: Optional[str] = None,
     category_id: Optional[UUID] = None,
     station: Optional[str] = None,
-    dietary: Optional[str] = None,
-) -> List[MenuItemDetailResponse]:
+    dietary: Optional[str] = None, full_details: bool = False) -> List[MenuItemDetailResponse]:
     """Search and filter menu items."""
     query = (
         select(MenuItem)
@@ -280,7 +287,7 @@ async def search_menu_items(
                 kitchen_station=item.kitchen_station,
                 dietary_tags=item.dietary_tags or [],
                 sort_order=item.sort_order,
-                structured_attributes=item.structured_attributes,
+                structured_attributes=item.structured_attributes if full_details else public_details(item.structured_attributes),
                 modifier_groups=group_responses,
                 created_at=item.created_at,
             )

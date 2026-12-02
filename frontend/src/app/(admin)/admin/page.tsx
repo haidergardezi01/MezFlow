@@ -9,6 +9,7 @@ import { LiveFloorPanel } from "@/components/admin/LiveFloorPanel";
 import { SettingsPanel } from "@/components/admin/SettingsPanel";
 import { CategoryEditor } from "@/components/admin/CategoryEditor";
 import { ModifierEditor } from "@/components/admin/ModifierEditor";
+import { DishDetailsEditor, DishDetails, emptyDishDetails, detailsFromItem, detailsToPayload } from "@/components/admin/DishDetailsEditor";
 import { ReportsPanel } from "@/components/admin/ReportsPanel";
 import { AuditLogPanel } from "@/components/admin/AuditLogPanel";
 import { TableItem, PublicMenuResponse, MenuItem, MenuCategory } from "@/types/menu";
@@ -97,6 +98,7 @@ export default function AdminDashboardPage() {
   const [dishIsHalal, setDishIsHalal] = useState(true);
   const [dishIsVegetarian, setDishIsVegetarian] = useState(false);
   const [dishIsSpicy, setDishIsSpicy] = useState(false);
+  const [dishDetails, setDishDetails] = useState<DishDetails>(emptyDishDetails());
 
   // Modal State for Add Category
   const [isCategoryModalOpen, setIsCategoryModalOpen] = useState(false);
@@ -322,6 +324,7 @@ export default function AdminDashboardPage() {
     setDishIsHalal(true);
     setDishIsVegetarian(false);
     setDishIsSpicy(false);
+    setDishDetails(emptyDishDetails());
     setIsDishModalOpen(true);
   };
 
@@ -340,6 +343,7 @@ export default function AdminDashboardPage() {
     setDishIsHalal(item.dietary_tags?.includes("halal") ?? true);
     setDishIsVegetarian(item.dietary_tags?.includes("vegetarian") ?? false);
     setDishIsSpicy(item.dietary_tags?.includes("spicy") ?? false);
+    setDishDetails(detailsFromItem(item.structured_attributes));
     setIsDishModalOpen(true);
   };
 
@@ -368,6 +372,7 @@ export default function AdminDashboardPage() {
       expected_prep_minutes: dishPrepMinutes,
       dietary_tags: dietaryTags,
       image_url: dishImageUrl.trim() || undefined,
+      structured_attributes: detailsToPayload(dishDetails),
     };
 
     try {
@@ -1732,6 +1737,8 @@ export default function AdminDashboardPage() {
                   </label>
                 </div>
               </div>
+
+              <DishDetailsEditor value={dishDetails} onChange={setDishDetails} />
 
               {editingItem && restaurantId ? (
                 <ModifierEditor restaurantId={restaurantId} itemId={editingItem.id} />

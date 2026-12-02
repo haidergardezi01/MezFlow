@@ -68,6 +68,43 @@ class ModifierGroupUpdate(BaseModel):
     sort_order: Optional[int] = None
 
 
+HEAT_LEVELS = ("none", "mild", "medium", "hot", "very hot")
+DISH_FIELDS = ("ingredients", "flavor", "texture", "heat_level", "portion_size")
+
+
+def clean_dish_details(v):
+    """Restaurant-supplied facts for 'Explain this dish', plus which of them may be shared."""
+    if v is None:
+        return None
+    if not isinstance(v, dict):
+        raise ValueError("Dish details must be an object.")
+    out = {}
+    ing = v.get("ingredients")
+    if ing is not None:
+        if isinstance(ing, str):
+            ing = [p for p in ing.split(",")]
+        if not isinstance(ing, list) or len(ing) > 30:
+            raise ValueError("Ingredients must be a list of up to 30 items.")
+        out["ingredients"] = [str(x).strip()[:60] for x in ing if str(x).strip()]
+    for key in ("flavor", "texture", "portion_size"):
+        if v.get(key) is not None:
+            text = str(v[key]).strip()
+            if len(text) > 120:
+                raise ValueError(f"{key.replace('_', ' ').title()} must be 120 characters or less.")
+            out[key] = text
+    if v.get("heat_level"):
+        heat = str(v["heat_level"]).strip().lower()
+        if heat not in HEAT_LEVELS:
+            raise ValueError(f"Spice level must be one of: {', '.join(HEAT_LEVELS)}.")
+        out["heat_level"] = heat
+    shared = v.get("shared")
+    if shared is not None:
+        if not isinstance(shared, list) or any(s not in DISH_FIELDS for s in shared):
+            raise ValueError(f"Shared fields must be from: {', '.join(DISH_FIELDS)}.")
+        out["shared"] = list(dict.fromkeys(shared))
+    return out
+
+
 def normalize_group_rules(g):
     """One rule set for a choice group, so the customer pop-up and the server agree.
 
@@ -114,6 +151,11 @@ class MenuItemBase(BaseModel):
 class MenuItemCreate(MenuItemBase):
     category_id: UUID
 
+    @field_validator("structured_attributes", mode="before")
+    @classmethod
+    def _details(cls, v):
+        return clean_dish_details(v)
+
     # Checked only on input: a response must never fail because of an old stored value
     @field_validator("kitchen_station", mode="before")
     @classmethod
@@ -135,6 +177,11 @@ class MenuItemUpdate(BaseModel):
     dietary_tags: Optional[List[str]] = None
     sort_order: Optional[int] = None
     structured_attributes: Optional[Dict[str, Any]] = None
+
+    @field_validator("structured_attributes", mode="before")
+    @classmethod
+    def _details(cls, v):
+        return clean_dish_details(v)
 
     @field_validator("kitchen_station", mode="before")
     @classmethod

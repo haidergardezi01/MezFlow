@@ -12,7 +12,9 @@ from app.api.deps import (
     require_manager,
     require_staff,
     enforce_tenant,
+    security_bearer,
 )
+from fastapi.security import HTTPAuthorizationCredentials
 from app.models.user import User, UserRole
 from app.models.menu import MenuCategory, MenuItem, ItemModifierGroup, ModifierOption
 from app.schemas.menu import (
@@ -44,6 +46,17 @@ from app.services.audit import record_audit_log
 router = APIRouter()
 
 
+async def _is_own_manager(auth, db: AsyncSession, restaurant_id: UUID) -> bool:
+    """The restaurant's own manager sees every dish fact (to edit them); everyone else sees shared ones."""
+    if not auth or not auth.credentials:
+        return False
+    try:
+        user = await get_current_user(auth, db)
+    except HTTPException:
+        return False
+    return user.role == UserRole.MANAGER and user.restaurant_id == restaurant_id
+
+
 # =============================================================================
 # PUBLIC DINER ENDPOINTS (Zero Authentication Required)
 # =============================================================================
@@ -56,6 +69,7 @@ router = APIRouter()
 )
 async def get_menu(
     restaurant_id: UUID,
+    auth: Optional[HTTPAuthorizationCredentials] = Depends(security_bearer),
     lang: str = Query("en", description="Language code: 'en' for English, 'ur' for Urdu"),
     db: AsyncSession = Depends(get_db),
 ):
@@ -63,7 +77,7 @@ async def get_menu(
     Returns active menu categories, dishes, prices, badges, and modifier groups.
     (FR-M2-02, FR-M2-03, FR-M2-06, NFR-01)
     """
-    return await get_public_menu(db, restaurant_id, lang=lang)
+    return await get_public_menu(db, restaurant_id, lang=lang, full_details=await _is_own_manager(auth, db, restaurant_id))
 
 
 @router.get(
@@ -75,6 +89,7 @@ async def get_menu(
 async def get_item_detail(
     restaurant_id: UUID,
     item_id: UUID,
+    auth: Optional[HTTPAuthorizationCredentials] = Depends(security_bearer),
     lang: str = Query("en", description="Language code: 'en' or 'ur'"),
     db: AsyncSession = Depends(get_db),
 ):
@@ -82,7 +97,39 @@ async def get_item_detail(
     Returns dish details, structured AI attributes, and full modifier options with price deltas.
     (FR-M2-03, FR-M2-05, NFR-06)
     """
-    return await get_menu_item_detail(db, restaurant_id, item_id)
+    return await get_menu_item_detail(db, restaurant_id, item_id, full_details=await _is_own_manager(auth, db, restaurant_id))
+
+
+@router.get(
+    "/restaurants/{restaurant_id}/menu/items/{item_id}/explain",
+    tags=["Digital Menu & Modifiers"],
+    summary="Explain this dish (English or Urdu) from the restaurant's own shared details",
+)
+async def explain_dish(
+    restaurant_id: UUID,
+    item_id: UUID,
+    request: Request,
+    lang: str = Query("en", pattern="^(en|ur)$"),
+    db: AsyncSession = Depends(get_db),
+):
+    from app.services import dish_explainer, rate_limit
+
+    ip = request.client.host if request.client else "unknown"
+    rate_limit.check(f"explain:{ip}", limit=30)
+    item = (await db.execute(
+        select(MenuItem).join(MenuCategory, MenuItem.category_id == MenuCategory.id).where(
+            MenuItem.id == item_id, MenuItem.restaurant_id == restaurant_id, MenuCategory.is_active.is_(True))
+    )).scalar_one_or_none()
+    if not item:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Dish not found.")
+    name = (item.name_ur or item.name) if lang == "ur" else item.name
+    result = await dish_explainer.explain(item.id, name, item.structured_attributes, lang)
+    if result is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="The restaurant has not added details for this dish yet." if lang == "en" else "ریسٹورنٹ نے ابھی اس ڈش کی تفصیل شامل نہیں کی۔",
+        )
+    return result
 
 
 @router.get(
