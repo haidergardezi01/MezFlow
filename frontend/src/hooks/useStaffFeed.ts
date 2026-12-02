@@ -9,10 +9,12 @@ import { getWebSocketBaseUrl } from "@/lib/ws";
  * and also refreshes every `pollMs` so the screen stays right if the socket drops
  * (serverless hosts can close sockets at any time).
  */
-export function useStaffFeed(refresh: () => void, pollMs = 4000) {
+export function useStaffFeed(refresh: () => void, pollMs = 4000, onEvent?: (event: any) => void) {
   const [live, setLive] = useState(false);
   const refreshRef = useRef(refresh);
   refreshRef.current = refresh;
+  const onEventRef = useRef(onEvent);
+  onEventRef.current = onEvent;
 
   useEffect(() => {
     const restaurantId = localStorage.getItem("mezflow_restaurant_id");
@@ -31,7 +33,13 @@ export function useStaffFeed(refresh: () => void, pollMs = 4000) {
         refreshRef.current(); // catch anything missed while disconnected
       };
       ws.onmessage = (e) => {
-        if (e.data !== "pong") refreshRef.current();
+        if (e.data === "pong") return;
+        try {
+          onEventRef.current?.(JSON.parse(e.data));
+        } catch {
+          // non-JSON frame
+        }
+        refreshRef.current();
       };
       ws.onclose = () => {
         setLive(false);

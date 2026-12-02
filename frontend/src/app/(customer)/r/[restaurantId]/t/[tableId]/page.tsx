@@ -15,6 +15,7 @@ import { DinerBadge } from "@/components/customer/DinerBadge";
 import { FloatingCartBar } from "@/components/customer/FloatingCartBar";
 import { SharedCartDrawer } from "@/components/customer/SharedCartDrawer";
 import { BillSheet } from "@/components/customer/BillSheet";
+import { ServiceRequestButton } from "@/components/customer/ServiceRequestButton";
 import { SubmitOrderModal } from "@/components/customer/SubmitOrderModal";
 import {
   PublicMenuResponse,
@@ -412,6 +413,7 @@ export default function CustomerTablePage() {
 
         {/* Right Controls: Diner Presence Pill, Language Switch & Cart Icon */}
         <div className="flex items-center gap-2">
+          <ServiceRequestButton sessionId={session?.id} dinerId={currentDiner?.id} isUrdu={isUrdu} />
           <BillSheet sessionId={session?.id} dinerId={currentDiner?.id} isUrdu={isUrdu} />
           {/* Active Diner Presence / Onboarding Pill (WP3.12) */}
           {currentDiner ? (

@@ -8,6 +8,7 @@ from app.models.audit import AuditLog
 from app.models.pending_registration import PasswordResetCode, PendingRegistration
 from app.models.session import TableSession, SessionStatus, Diner, CartItem, CartItemModifier
 from app.models.payment import Payment, PaymentMethod
+from app.models.service_request import ServiceRequest, ServiceRequestKind, ServiceRequestStatus
 from app.models.order import (
     Order,
     OrderStatus,
@@ -44,4 +45,7 @@ __all__ = [
     "OrderStatusHistory",
     "Payment",
     "PaymentMethod",
+    "ServiceRequest",
+    "ServiceRequestKind",
+    "ServiceRequestStatus",
 ]

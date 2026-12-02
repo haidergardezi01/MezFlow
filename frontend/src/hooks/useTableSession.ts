@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, useCallback } from "react";
 import { useCartStore } from "@/lib/cartStore";
 import { getWebSocketBaseUrl } from "@/lib/ws";
 import apiClient from "@/lib/api";
+import { browserNotify } from "@/lib/browserNotify";
 
 export interface SessionRealtimeEvent {
   event:
@@ -14,7 +15,11 @@ export interface SessionRealtimeEvent {
     | "ORDER_SUBMITTED"
     | "ORDER_STATUS_CHANGED"
     | "BILL_REQUESTED"
-    | "SESSION_CLOSED";
+    | "SESSION_CLOSED"
+    | "SERVICE_REQUESTED"
+    | "SERVICE_REQUEST_UPDATED";
+  label?: string;
+  status?: string;
   session_id?: string;
   order_id?: string;
   action?: string;
@@ -143,6 +148,17 @@ export function useTableSession(
               `Order #${data.order_number} is now ${data.new_status} 🍽️`,
               "info"
             );
+            if (data.new_status === "READY") {
+              browserNotify("Your food is ready", `Order #${data.order_number} is ready and on its way to your table.`, `order-${data.order_id}`);
+            }
+            break;
+
+          case "SERVICE_REQUEST_UPDATED":
+            if (data.status === "acknowledged") {
+              notify(`${data.label}: a waiter is on the way 🙋`, "info");
+            } else if (data.status === "done") {
+              notify(`${data.label}: done ✅`, "success");
+            }
             break;
 
           case "BILL_REQUESTED":
@@ -151,6 +167,7 @@ export function useTableSession(
 
           case "SESSION_CLOSED":
             notify("Bill paid. Thank you for dining with us! 🙏", "success");
+            browserNotify("Bill paid", "Thank you for dining with us!", "bill");
             break;
 
           default:
