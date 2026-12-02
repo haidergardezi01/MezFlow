@@ -60,26 +60,8 @@ async def join_or_create_table_session(
     tbl_res = await db.execute(tbl_query)
     row = tbl_res.first()
 
-    # Friendly fallback for development/manual browsing: allow 'table-4', 'table_4', 'table4', or '4'
-    if not row:
-        token_clean = (
-            qr_code_token.lower()
-            .replace("-", "")
-            .replace("_", "")
-            .replace(" ", "")
-        )
-        num_part = (
-            token_clean[5:] if token_clean.startswith("table") else token_clean
-        )
-        if num_part.isdigit():
-            fallback_query = (
-                select(Table, Restaurant)
-                .join(Restaurant, Table.restaurant_id == Restaurant.id)
-                .where(Table.table_number == int(num_part))
-            )
-            fallback_res = await db.execute(fallback_query)
-            row = fallback_res.first()
-
+    # Only the table's real QR token joins a session. The short "table-4" form is resolved
+    # (inside one restaurant) by /tables/lookup first, which returns the real token.
     if not row:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -100,6 +82,12 @@ async def join_or_create_table_session(
     )
     sess_res = await db.execute(sess_query)
     session = sess_res.scalar_one_or_none()
+
+    if not session and table.status == TableStatus.AWAITING_CLEANUP:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="This table is being cleaned. Please wait a moment or ask a waiter.",
+        )
 
     if not session:
         # Generate unguessable session token

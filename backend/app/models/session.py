@@ -47,6 +47,7 @@ class TableSession(BaseModel):
     total_amount = Column(Numeric(10, 2), default=0.00, nullable=False)
     opened_at = Column(DateTime(timezone=True), default=get_utc_now, nullable=False)
     closed_at = Column(DateTime(timezone=True), nullable=True)
+    bill_requested_at = Column(DateTime(timezone=True), nullable=True)
 
     # Relationships
     restaurant = relationship("Restaurant")

@@ -7,6 +7,7 @@ from app.models.menu import MenuCategory, MenuItem, ItemModifierGroup, ModifierO
 from app.models.audit import AuditLog
 from app.models.pending_registration import PasswordResetCode, PendingRegistration
 from app.models.session import TableSession, SessionStatus, Diner, CartItem, CartItemModifier
+from app.models.payment import Payment, PaymentMethod
 from app.models.order import (
     Order,
     OrderStatus,
@@ -41,4 +42,6 @@ __all__ = [
     "OrderItem",
     "OrderItemModifier",
     "OrderStatusHistory",
+    "Payment",
+    "PaymentMethod",
 ]

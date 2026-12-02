@@ -152,7 +152,7 @@ async def submit_table_order(
 
         order_items_to_create.append((ci, unit_price, total_price))
 
-    tax_amount = Decimal("0.00")
+    tax_amount = (subtotal * Decimal(str(restaurant.tax_rate or 0)) / 100).quantize(Decimal("0.01"))
     total_amount = subtotal + tax_amount
 
     # 6. Create Order Record

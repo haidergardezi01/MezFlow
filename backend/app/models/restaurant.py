@@ -1,4 +1,4 @@
-from sqlalchemy import Column, String, Boolean, Text
+from sqlalchemy import Column, String, Boolean, Text, Numeric, JSON
 from sqlalchemy.orm import relationship
 from app.models.base import BaseModel
 
@@ -13,6 +13,12 @@ class Restaurant(BaseModel):
     phone = Column(String(50), nullable=True)
     currency = Column(String(10), default="PKR", nullable=False)
     is_active = Column(Boolean, default=True, nullable=False)
+
+    # Billing and opening hours (Management Console settings)
+    tax_rate = Column(Numeric(5, 2), default=0, server_default="0", nullable=False)  # percent, e.g. 16.00
+    service_charge_rate = Column(Numeric(5, 2), default=0, server_default="0", nullable=False)  # percent
+    # {"mon": {"open": "12:00", "close": "23:00", "closed": false}, ...}
+    operating_hours = Column(JSON, nullable=True)
 
     # Relationships
     tables = relationship("Table", back_populates="restaurant", cascade="all, delete-orphan")

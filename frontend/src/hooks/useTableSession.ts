@@ -12,7 +12,9 @@ export interface SessionRealtimeEvent {
     | "CART_UPDATED"
     | "CART_CLEARED"
     | "ORDER_SUBMITTED"
-    | "ORDER_STATUS_CHANGED";
+    | "ORDER_STATUS_CHANGED"
+    | "BILL_REQUESTED"
+    | "SESSION_CLOSED";
   session_id?: string;
   order_id?: string;
   action?: string;
@@ -141,6 +143,14 @@ export function useTableSession(
               `Order #${data.order_number} is now ${data.new_status} 🍽️`,
               "info"
             );
+            break;
+
+          case "BILL_REQUESTED":
+            notify("Bill requested. Staff are on their way 🧾", "info");
+            break;
+
+          case "SESSION_CLOSED":
+            notify("Bill paid. Thank you for dining with us! 🙏", "success");
             break;
 
           default:

@@ -14,6 +14,7 @@ import { DinerJoinModal } from "@/components/customer/DinerJoinModal";
 import { DinerBadge } from "@/components/customer/DinerBadge";
 import { FloatingCartBar } from "@/components/customer/FloatingCartBar";
 import { SharedCartDrawer } from "@/components/customer/SharedCartDrawer";
+import { BillSheet } from "@/components/customer/BillSheet";
 import { SubmitOrderModal } from "@/components/customer/SubmitOrderModal";
 import {
   PublicMenuResponse,
@@ -117,7 +118,7 @@ export default function CustomerTablePage() {
         if (savedDisplayName) {
           try {
             await joinSession(
-              tableTokenOrId,
+              tableRes.data.qr_code_token,
               savedDisplayName,
               savedAvatarColor || "#F59E0B"
             );
@@ -411,6 +412,7 @@ export default function CustomerTablePage() {
 
         {/* Right Controls: Diner Presence Pill, Language Switch & Cart Icon */}
         <div className="flex items-center gap-2">
+          <BillSheet sessionId={session?.id} dinerId={currentDiner?.id} isUrdu={isUrdu} />
           {/* Active Diner Presence / Onboarding Pill (WP3.12) */}
           {currentDiner ? (
             <button
@@ -717,7 +719,7 @@ export default function CustomerTablePage() {
         initialName={currentDiner?.display_name || ""}
         initialColor={currentDiner?.avatar_color}
         onJoin={async (name, color) => {
-          await joinSession(tableTokenOrId, name, color);
+          await joinSession(tableInfo.qr_code_token, name, color);
         }}
       />
 
