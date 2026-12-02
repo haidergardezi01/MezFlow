@@ -9,6 +9,8 @@ import { LiveFloorPanel } from "@/components/admin/LiveFloorPanel";
 import { SettingsPanel } from "@/components/admin/SettingsPanel";
 import { CategoryEditor } from "@/components/admin/CategoryEditor";
 import { ModifierEditor } from "@/components/admin/ModifierEditor";
+import { ReportsPanel } from "@/components/admin/ReportsPanel";
+import { AuditLogPanel } from "@/components/admin/AuditLogPanel";
 import { TableItem, PublicMenuResponse, MenuItem, MenuCategory } from "@/types/menu";
 import { getDishImage } from "@/lib/dishImages";
 import {
@@ -40,6 +42,7 @@ import {
   Tag,
   Image as ImageIcon,
   Settings,
+  ScrollText,
 } from "lucide-react";
 
 interface KDSSummary {
@@ -57,7 +60,7 @@ export default function AdminDashboardPage() {
   const [myId, setMyId] = useState<string | null>(null);
   useEffect(() => setMyId(user?.id || currentUserId()), [user]);
   const [activeTab, setActiveTab] = useState<
-    "overview" | "menu" | "tables" | "staff" | "reports" | "settings"
+    "overview" | "menu" | "tables" | "staff" | "reports" | "settings" | "audit"
   >("overview");
 
   // Live Data States
@@ -578,7 +581,20 @@ export default function AdminDashboardPage() {
               }`}
             >
               <DollarSign className="w-4 h-4" />
-              <span>Shift Performance</span>
+              <span>Reports</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveTab("audit")}
+              className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl font-medium transition-all ${
+                activeTab === "audit"
+                  ? "bg-brand-500 text-white shadow-lg shadow-brand-500/25 font-bold"
+                  : "text-slate-400 hover:text-white hover:bg-surface-card"
+              }`}
+            >
+              <ScrollText className="w-4 h-4" />
+              <span>Activity log</span>
             </button>
 
             <button
@@ -680,6 +696,7 @@ export default function AdminDashboardPage() {
             ["menu", "Menu"],
             ["staff", "Staff"],
             ["reports", "Reports"],
+            ["audit", "Activity"],
             ["settings", "Settings"],
           ] as const).map(([key, label]) => (
             <button
@@ -1510,54 +1527,11 @@ export default function AdminDashboardPage() {
 
           {activeTab === "settings" && <SettingsPanel />}
 
-          {/* TAB 4: SHIFT PERFORMANCE TAB */}
           {activeTab === "reports" && (
-            <div className="space-y-6">
-              <div>
-                <h2 className="text-lg font-bold text-white flex items-center gap-2">
-                  <DollarSign className="w-5 h-5 text-emerald-400" />
-                  <span>Shift Operational Metrics</span>
-                </h2>
-                <p className="text-xs text-slate-400">
-                  Live turnaround statistics, prep latency, and order accuracy
-                </p>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                <div className="glass-panel p-5 rounded-2xl border border-surface-border text-center">
-                  <span className="text-xs text-slate-400 font-semibold block mb-1">
-                    Average Ticket Prep Time
-                  </span>
-                  <div className="text-3xl font-black text-white">4.8 min</div>
-                  <span className="text-[11px] text-emerald-400 font-bold mt-2 block">
-                    Within 8-min SLA Target
-                  </span>
-                </div>
-
-                <div className="glass-panel p-5 rounded-2xl border border-surface-border text-center">
-                  <span className="text-xs text-slate-400 font-semibold block mb-1">
-                    Bump Bar Accuracy
-                  </span>
-                  <div className="text-3xl font-black text-white">100%</div>
-                  <span className="text-[11px] text-emerald-400 font-bold mt-2 block">
-                    Zero Missed Kitchen Tickets
-                  </span>
-                </div>
-
-                <div className="glass-panel p-5 rounded-2xl border border-surface-border text-center">
-                  <span className="text-xs text-slate-400 font-semibold block mb-1">
-                    Active Tables in Session
-                  </span>
-                  <div className="text-3xl font-black text-white">
-                    {occupiedTables} Tables
-                  </div>
-                  <span className="text-[11px] text-brand-400 font-bold mt-2 block">
-                    Real-Time Dining Sync Active
-                  </span>
-                </div>
-              </div>
-            </div>
+            <ReportsPanel categories={(menu?.categories || []).map((c) => ({ id: c.id, name: c.name }))} />
           )}
+
+          {activeTab === "audit" && <AuditLogPanel />}
         </div>
       </main>
 
