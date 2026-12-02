@@ -60,6 +60,7 @@ export interface MenuCategory {
   icon_name?: string | null;
   sort_order: number;
   is_active: boolean;
+  default_station?: string;
   items: MenuItem[];
 }
 

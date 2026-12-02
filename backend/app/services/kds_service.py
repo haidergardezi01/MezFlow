@@ -69,6 +69,29 @@ def validate_status_transition(current_status: OrderStatus, target_status: Order
         )
 
 
+WARNING_SHARE = 0.8  # amber once 80% of the expected time is used
+
+
+def prep_timing(order: Order, now: datetime) -> tuple[int, str]:
+    """Seconds on the ticket's clock and its urgency.
+
+    The clock runs from the start of preparation (from placement while the ticket is
+    still waiting), and stops when the food is ready. An order is DELAYED once that
+    time passes the expected preparation time of its slowest dish.
+    """
+    start = order.preparing_started_at or order.placed_at
+    end = order.ready_at if order.status in (OrderStatus.READY, OrderStatus.DISPATCHED) and order.ready_at else now
+    elapsed = max(0, int((end - start).total_seconds()))
+    target = (order.target_prep_minutes or 15) * 60
+    if order.status in (OrderStatus.READY, OrderStatus.DISPATCHED, OrderStatus.CANCELLED):
+        return elapsed, "NORMAL"
+    if elapsed > target:
+        return elapsed, "DELAYED"
+    if elapsed >= target * WARNING_SHARE:
+        return elapsed, "WARNING"
+    return elapsed, "NORMAL"
+
+
 class KDSService:
     @staticmethod
     async def get_active_orders(
@@ -104,8 +127,15 @@ class KDSService:
         status_filter_clean = status_filter.upper().strip()
 
         for order in orders:
-            # Status filter check
-            if status_filter_clean != "ALL" and order.status.value != status_filter_clean:
+            elapsed_seconds, urgency = prep_timing(order, now)
+            # Status filter check ("DELAYED" filters on the prep clock, not the status)
+            if status_filter_clean == "DELAYED":
+                if urgency != "DELAYED":
+                    continue
+            elif status_filter_clean == "NEW":
+                if order.status not in (OrderStatus.NEW, OrderStatus.CONFIRMED):
+                    continue
+            elif status_filter_clean != "ALL" and order.status.value != status_filter_clean:
                 continue
 
             # Filter items by station
@@ -142,17 +172,7 @@ class KDSService:
             if station_filter_clean != "all" and len(order_items) == 0:
                 continue
 
-            elapsed_seconds = max(0, int((now - order.placed_at).total_seconds()))
             target_prep = order.target_prep_minutes or 15
-            target_seconds = target_prep * 60
-
-            # Urgency classification (FR-M4-07)
-            if elapsed_seconds > target_seconds or elapsed_seconds >= 900:
-                urgency = "DELAYED"
-            elif elapsed_seconds >= 600:
-                urgency = "WARNING"
-            else:
-                urgency = "NORMAL"
 
             table_num = order.table.table_number if order.table else 0
             table_nm = order.table.name if order.table else None
@@ -223,9 +243,7 @@ class KDSService:
             elif order.status == OrderStatus.READY:
                 ready_count += 1
 
-            elapsed = (now - order.placed_at).total_seconds()
-            target_secs = (order.target_prep_minutes or 15) * 60
-            if elapsed > target_secs or elapsed >= 900:
+            if prep_timing(order, now)[1] == "DELAYED":
                 delayed_count += 1
 
             for item in order.items:

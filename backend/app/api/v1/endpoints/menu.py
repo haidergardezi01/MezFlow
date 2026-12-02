@@ -2,7 +2,7 @@ from datetime import datetime, timezone
 from typing import List, Optional
 from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, status, Request, Query
-from sqlalchemy import select, and_
+from sqlalchemy import select, and_, update as sa_update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -187,6 +187,7 @@ async def create_category(
         icon_name=data.icon_name,
         sort_order=data.sort_order,
         is_active=data.is_active,
+        default_station=data.default_station,
     )
     db.add(category)
     await db.commit()
@@ -213,6 +214,7 @@ async def create_category(
         icon_name=category.icon_name,
         sort_order=category.sort_order,
         is_active=category.is_active,
+        default_station=category.default_station,
         items=[],
         created_at=category.created_at,
     )
@@ -244,6 +246,14 @@ async def update_category(
     for field, value in update_dict.items():
         setattr(category, field, value)
 
+    # Changing the category's station re-routes every dish in it to that station
+    if update_dict.get("default_station"):
+        await db.execute(
+            sa_update(MenuItem)
+            .where(MenuItem.category_id == category.id)
+            .values(kitchen_station=update_dict["default_station"])
+        )
+
     await db.commit()
     await db.refresh(category)
 
@@ -267,6 +277,7 @@ async def update_category(
         icon_name=category.icon_name,
         sort_order=category.sort_order,
         is_active=category.is_active,
+        default_station=category.default_station,
         items=[],
         created_at=category.created_at,
     )
@@ -321,8 +332,11 @@ async def create_item(
             MenuCategory.restaurant_id == current_user.restaurant_id,
         )
     )
-    if not cat_res.scalar_one_or_none():
+    category = cat_res.scalar_one_or_none()
+    if not category:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid category_id for this restaurant.")
+    # No station chosen for the dish: use the category's kitchen station
+    station = data.kitchen_station if "kitchen_station" in data.model_fields_set else category.default_station
 
     item = MenuItem(
         restaurant_id=current_user.restaurant_id,
@@ -335,7 +349,7 @@ async def create_item(
         image_url=data.image_url,
         is_available=data.is_available,
         expected_prep_minutes=data.expected_prep_minutes,
-        kitchen_station=data.kitchen_station,
+        kitchen_station=station,
         dietary_tags=data.dietary_tags or [],
         sort_order=data.sort_order,
         structured_attributes=data.structured_attributes,
@@ -456,14 +470,14 @@ async def seed_starter_dishes(
 
     if not categories:
         cat_defs = [
-            ("Starters & Appetizers", 1),
-            ("Main Course", 2),
-            ("Beverages & Drinks", 3),
-            ("Desserts", 4),
+            ("Starters & Appetizers", 1, "fry"),
+            ("Main Course", 2, "hot_kitchen"),
+            ("Beverages & Drinks", 3, "beverage"),
+            ("Desserts", 4, "beverage"),
         ]
         categories = []
-        for c_name, s_order in cat_defs:
-            new_cat = MenuCategory(restaurant_id=rest_id, name=c_name, sort_order=s_order)
+        for c_name, s_order, c_station in cat_defs:
+            new_cat = MenuCategory(restaurant_id=rest_id, name=c_name, sort_order=s_order, default_station=c_station)
             db.add(new_cat)
             categories.append(new_cat)
         await db.flush()

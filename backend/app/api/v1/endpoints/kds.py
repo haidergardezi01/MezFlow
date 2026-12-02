@@ -28,7 +28,7 @@ KDS_ROLES = [
 @router.get("/orders/active", response_model=List[KDSOrderCardResponse])
 async def get_active_kds_orders(
     station: str = Query("all", description="Station filter: all, grill, fry, hot_kitchen, beverage"),
-    status: str = Query("all", description="Status filter: all, new, preparing, ready"),
+    status: str = Query("all", description="Status filter: all, new, preparing, ready, delayed"),
     current_user: User = Depends(require_roles(KDS_ROLES)),
     db: AsyncSession = Depends(get_db),
 ):

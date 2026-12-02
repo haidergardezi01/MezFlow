@@ -146,6 +146,12 @@ class MenuCategoryBase(BaseModel):
     icon_name: Optional[str] = Field(None, max_length=50)
     sort_order: int = 0
     is_active: bool = True
+    default_station: str = "hot_kitchen"
+
+    @field_validator("default_station", mode="before")
+    @classmethod
+    def _station(cls, v):
+        return normalize_station(v or "hot_kitchen")
 
 
 class MenuCategoryCreate(MenuCategoryBase):
@@ -160,6 +166,12 @@ class MenuCategoryUpdate(BaseModel):
     icon_name: Optional[str] = Field(None, max_length=50)
     sort_order: Optional[int] = None
     is_active: Optional[bool] = None
+    default_station: Optional[str] = None
+
+    @field_validator("default_station", mode="before")
+    @classmethod
+    def _station(cls, v):
+        return None if v is None else normalize_station(v)
 
 
 class MenuCategoryResponse(MenuCategoryBase):

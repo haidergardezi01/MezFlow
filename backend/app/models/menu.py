@@ -15,6 +15,8 @@ class MenuCategory(BaseModel):
     icon_name = Column(String(50), nullable=True)
     sort_order = Column(Integer, default=0, nullable=False)
     is_active = Column(Boolean, default=True, nullable=False)
+    # Kitchen station that dishes in this category go to (grill, fry, hot_kitchen, beverage)
+    default_station = Column(String(50), default="hot_kitchen", server_default="hot_kitchen", nullable=False)
 
     # Relationships
     restaurant = relationship("Restaurant", back_populates="categories")

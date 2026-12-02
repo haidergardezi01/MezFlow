@@ -31,9 +31,12 @@ export function OrderTicketCard({
   onBump,
   onToggleItemStatus,
 }: OrderTicketCardProps) {
+  const isCooking = Boolean(order.preparing_started_at);
+  const isDone = order.status === "READY" || order.status === "DISPATCHED";
   const { formattedTime, urgency } = useElapsedTimer(
-    order.placed_at,
-    order.target_prep_minutes || 15
+    order.preparing_started_at || order.placed_at,
+    order.target_prep_minutes || 15,
+    isDone ? order.ready_at : null
   );
 
   const getStationIcon = (station: string) => {
@@ -102,6 +105,9 @@ export function OrderTicketCard({
               <Clock className="w-3.5 h-3.5" />
               <span>{formattedTime}</span>
             </div>
+            <span className="text-[10px] font-semibold text-slate-500">
+              {isDone ? "cooked in" : isCooking ? "cooking" : "waiting"} · target {order.target_prep_minutes || 15}m
+            </span>
 
             {urgency === "DELAYED" && (
               <span className="text-[10px] font-black text-rose-400 uppercase tracking-wider flex items-center gap-1">

@@ -119,6 +119,7 @@ async def get_public_menu(
                 icon_name=cat.icon_name,
                 sort_order=cat.sort_order,
                 is_active=cat.is_active,
+                default_station=cat.default_station or "hot_kitchen",
                 items=item_responses,
                 created_at=cat.created_at,
             )

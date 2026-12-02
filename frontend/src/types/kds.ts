@@ -5,7 +5,7 @@ export type KitchenStation =
   | "hot_kitchen"
   | "beverage";
 
-export type KDSStatusFilter = "ALL" | "NEW" | "PREPARING" | "READY";
+export type KDSStatusFilter = "ALL" | "NEW" | "PREPARING" | "READY" | "DELAYED";
 
 export type ItemStatus = "PENDING" | "PREPARING" | "READY";
 

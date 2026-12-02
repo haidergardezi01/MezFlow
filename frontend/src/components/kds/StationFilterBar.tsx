@@ -100,7 +100,7 @@ export function StationFilterBar({
         <div className="flex items-center justify-between lg:justify-end gap-3 shrink-0">
           {/* Status Sub-Filters */}
           <div className="flex items-center rounded-xl bg-slate-950 p-1 border border-slate-800 text-xs">
-            {(["ALL", "NEW", "PREPARING", "READY"] as KDSStatusFilter[]).map(
+            {(["ALL", "NEW", "PREPARING", "READY", "DELAYED"] as KDSStatusFilter[]).map(
               (st) => {
                 const isActive = statusFilter === st;
                 return (
@@ -110,7 +110,11 @@ export function StationFilterBar({
                     onClick={() => onSelectStatus(st)}
                     className={`min-h-[36px] px-3 py-1 rounded-lg font-bold transition-all ${
                       isActive
-                        ? "bg-slate-800 text-white shadow"
+                        ? st === "DELAYED"
+                          ? "bg-rose-600 text-white shadow"
+                          : "bg-slate-800 text-white shadow"
+                        : st === "DELAYED" && (summary?.delayed ?? 0) > 0
+                        ? "text-rose-400 hover:text-rose-300"
                         : "text-slate-400 hover:text-white"
                     }`}
                   >
@@ -120,7 +124,9 @@ export function StationFilterBar({
                       ? `New (${summary?.new ?? 0})`
                       : st === "PREPARING"
                       ? `Prep (${summary?.preparing ?? 0})`
-                      : `Ready (${summary?.ready ?? 0})`}
+                      : st === "READY"
+                      ? `Ready (${summary?.ready ?? 0})`
+                      : `Delayed (${summary?.delayed ?? 0})`}
                   </button>
                 );
               }

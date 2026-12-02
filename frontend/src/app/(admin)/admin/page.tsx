@@ -91,6 +91,7 @@ export default function AdminDashboardPage() {
   // Modal State for Add Category
   const [isCategoryModalOpen, setIsCategoryModalOpen] = useState(false);
   const [categoryName, setCategoryName] = useState("");
+  const [categoryStation, setCategoryStation] = useState("hot_kitchen");
   const [submittingCategory, setSubmittingCategory] = useState(false);
 
   // Seeding State
@@ -282,7 +283,7 @@ export default function AdminDashboardPage() {
     setDishPrice("");
     setDishDescription("");
     setDishDescriptionUr("");
-    setDishKitchenStation("hot_kitchen");
+    setDishKitchenStation(menu?.categories[0]?.default_station || "hot_kitchen");
     setDishPrepMinutes(15);
     setDishImageUrl("");
     setDishIsHalal(true);
@@ -384,9 +385,11 @@ export default function AdminDashboardPage() {
       await apiClient.post("/menu/categories", {
         name: categoryName.trim(),
         sort_order: nextOrder,
+        default_station: categoryStation,
       });
 
       setCategoryName("");
+      setCategoryStation("hot_kitchen");
       setIsCategoryModalOpen(false);
       setToastMessage(`Added category "${categoryName.trim()}"`);
       setTimeout(() => setToastMessage(null), 3000);
@@ -1565,7 +1568,11 @@ export default function AdminDashboardPage() {
                   <select
                     required
                     value={dishCategoryId}
-                    onChange={(e) => setDishCategoryId(e.target.value)}
+                    onChange={(e) => {
+                      setDishCategoryId(e.target.value);
+                      const cat = menu?.categories.find((c) => c.id === e.target.value);
+                      if (cat?.default_station) setDishKitchenStation(cat.default_station);
+                    }}
                     className="w-full bg-surface-dark border border-surface-border rounded-xl px-3.5 py-2.5 text-xs text-white focus:outline-none focus:border-brand-500 cursor-pointer"
                   >
                     {menu?.categories.map((c) => (
@@ -1747,6 +1754,25 @@ export default function AdminDashboardPage() {
                   onChange={(e) => setCategoryName(e.target.value)}
                   className="w-full bg-surface-dark border border-surface-border rounded-xl px-3.5 py-2.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-brand-500"
                 />
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-300 mb-1.5">
+                  Kitchen station for this category
+                </label>
+                <select
+                  value={categoryStation}
+                  onChange={(e) => setCategoryStation(e.target.value)}
+                  className="w-full bg-surface-dark border border-surface-border rounded-xl px-3.5 py-2.5 text-xs text-white focus:outline-none focus:border-brand-500 cursor-pointer"
+                >
+                  <option value="hot_kitchen">Hot Kitchen</option>
+                  <option value="grill">Grill Station</option>
+                  <option value="fry">Fry Station</option>
+                  <option value="beverage">Beverage & Desserts</option>
+                </select>
+                <p className="text-[11px] text-slate-500 mt-1">
+                  New dishes in this category are sent to this station on the kitchen display.
+                </p>
               </div>
 
               <div className="pt-2 flex items-center justify-end gap-2">

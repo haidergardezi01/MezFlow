@@ -1013,13 +1013,13 @@ async def _provision_workspace(
     # 6. Seed starter menu categories and initial dishes
     cat_objs = []
     categories = [
-        ("Starters & Appetizers", 1),
-        ("Main Course", 2),
-        ("Beverages & Drinks", 3),
-        ("Desserts", 4),
+        ("Starters & Appetizers", 1, "fry"),
+        ("Main Course", 2, "hot_kitchen"),
+        ("Beverages & Drinks", 3, "beverage"),
+        ("Desserts", 4, "beverage"),
     ]
-    for cat_name, order in categories:
-        c_obj = MenuCategory(restaurant_id=restaurant.id, name=cat_name, sort_order=order)
+    for cat_name, order, station in categories:
+        c_obj = MenuCategory(restaurant_id=restaurant.id, name=cat_name, sort_order=order, default_station=station)
         db.add(c_obj)
         cat_objs.append(c_obj)
     await db.flush()
