@@ -323,6 +323,31 @@ Screens:
 
 ---
 
+## Independent review (whole branch) — 16 findings, all fixed
+
+A separate reviewer read the full diff `9d8d3f3..HEAD` without seeing my notes. Every finding was checked in the code, fixed, and covered by a test in `backend/tests/test_review_fixes.py`.
+
+| # | Finding | Fix |
+|---|---|---|
+| 1 | A payment could close the table while an order was being placed, so that order was never billed; two cashiers paying at once gave a 500 | Payment locks the session row and recalculates the bill under the lock; a second payment gets "already paid" (409) |
+| 2 | A real table's QR token could be fetched from the public restaurant name + table number, allowing remote ordering | Short table links work only for the public demo restaurant; real restaurants need the printed QR token |
+| 3 | With Redis on, the kitchen screen ignored new-order events | Kitchen refreshes on every new order |
+| 4 | A table that never ordered (or whose orders were all cancelled) could never be closed and stayed "Occupied" | Waiter/cashier button **Close table (nothing to pay)** → table goes to cleanup |
+| 5 | The CSV could carry spreadsheet formulas from a diner's name | Cells starting with = + - @ are made plain text |
+| 6 | Cancelled tickets stayed on other kitchen screens | Removed on every screen |
+| 7 | A switched-off staff member could still use Google sign-in | Switched-off accounts are refused on every sign-in path |
+| 8 | Cashier could collect an old total if the bill changed while the dialog was open | Payment carries the total the cashier saw; if it changed, it is refused and the new bill is shown |
+| 9 | An item added while another diner was sending the order could disappear | Only the lines that went into the order are removed from the cart |
+| 10 | The sign-in code request revealed which emails have accounts | Same answer for every email |
+| 11 | Sending empty values to settings/table edit caused a server error | Empty values are ignored |
+| 12 | Any staff role could cancel an order without a reason through the status API | Cancelling only from the kitchen screen, with a reason |
+| 13 | Help requests from paid tables stayed in the waiter queue | Closed automatically when the table pays or closes |
+| 14 | The CSV table column was often blank | Falls back to "Table N" |
+| 15 | Staff screens reloaded everything on every live message | Ignores housekeeping messages and groups bursts into one refresh |
+| 16 | Two people scanning at the same moment could open two sessions for one table | Database rule: one open session per table (migration 012); the second scan joins the first |
+
+---
+
 ## Database changes (migrations)
 
 | Migration | What it does |
@@ -332,8 +357,9 @@ Screens:
 | 009 | Payments table, bill-request time, restaurant tax / service charge / opening hours |
 | 010 | Service requests table |
 | 011 | `purpose` on codes (password reset vs sign-in) |
+| 012 | At most one open dining session per table (closes any duplicates first) |
 
-Each one was tested up → down → up on a fresh database. **None of these have been run on the live Neon database yet.**
+Each one was tested up → down → up on a fresh database. **None of these (007–012) have been run on the live Neon database yet.**
 
 ## Commits on the branch
 
@@ -354,7 +380,7 @@ e003bfc feat(billing): bill request, cashier payment, table cleanup, waiter and 
 
 ## Still to do before going live
 
-1. Independent code review of the whole branch, then fix what it finds. *(In progress)*
+1. ~~Independent code review~~ — done, 16 findings fixed (see above).
 2. With your OK:
    1. Run migrations 007–011 on Neon.
    2. Merge the branch into `main`.
