@@ -1,5 +1,7 @@
 import enum
 from sqlalchemy import (
+    Index,
+    text,
     Column,
     String,
     Numeric,
@@ -48,6 +50,12 @@ class TableSession(BaseModel):
     opened_at = Column(DateTime(timezone=True), default=get_utc_now, nullable=False)
     closed_at = Column(DateTime(timezone=True), nullable=True)
     bill_requested_at = Column(DateTime(timezone=True), nullable=True)
+
+    __table_args__ = (
+        # At most one open session per table (two people scanning at once join the same one)
+        Index("uq_table_sessions_one_open", "table_id", unique=True,
+              postgresql_where=text("status IN ('ACTIVE', 'SUBMITTING')")),
+    )
 
     # Relationships
     restaurant = relationship("Restaurant")

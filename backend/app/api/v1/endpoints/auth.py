@@ -1,3 +1,4 @@
+import logging
 import os
 from datetime import datetime, timedelta, timezone
 from typing import List, Optional
@@ -52,6 +53,7 @@ from app.services.otp import OTPService
 from app.services.audit import record_audit_log
 
 router = APIRouter()
+logger = logging.getLogger("mezflow.auth")
 
 
 def _get_client_ip(request: Request) -> Optional[str]:
@@ -877,8 +879,7 @@ async def request_login_code(data: ForgotPasswordRequest, request: Request, db: 
             PasswordResetCode.user_id == user.id, PasswordResetCode.purpose == "login")
     )).scalar()
     if latest and (now - latest).total_seconds() < settings.SIGNUP_CODE_RESEND_SECONDS:
-        wait = settings.SIGNUP_CODE_RESEND_SECONDS - int((now - latest).total_seconds())
-        raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail=f"A code was just sent. Please wait {wait} seconds before asking again.")
+        return sent  # same answer as an unknown e-mail; the code already sent still works
     code = f"{secrets.randbelow(900000) + 100000}"
     await db.execute(
         update(PasswordResetCode)
@@ -892,7 +893,9 @@ async def request_login_code(data: ForgotPasswordRequest, request: Request, db: 
     try:
         await notify.send_code_email(clean_email, purpose="login", code=code, minutes=LOGIN_CODE_MINUTES)
     except notify.NotifyError:
-        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Could not send the email right now. Please try again shortly.")
+        logger.error("Sign-in code e-mail could not be sent (mail settings?)")
+        await db.rollback()
+        return sent
     await db.commit()
     if settings.ENVIRONMENT == "test":
         sent["debug_code"] = code

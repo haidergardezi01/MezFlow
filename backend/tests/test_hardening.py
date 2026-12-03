@@ -79,8 +79,8 @@ async def test_table_number_alone_cannot_open_another_restaurants_table(client: 
     # Old bug: "/tables/lookup/<n>" matched table n of any restaurant
     assert (await client.get(f"/api/v1/tables/lookup/{num}")).status_code == 404
     assert (await client.get(f"/api/v1/tables/lookup/table-{num}?restaurant=demo-bistro")).status_code == 404
-    ok = await client.get(f"/api/v1/tables/lookup/table-{num}?restaurant=other-bistro")
-    assert ok.status_code == 200 and ok.json()["restaurant_id"] == str(DEMO_RESTAURANT_B_ID)
+    # Short links only work for the public demo restaurant; a real restaurant needs its QR token
+    assert (await client.get(f"/api/v1/tables/lookup/table-{num}?restaurant=other-bistro")).status_code == 404
 
 
 @pytest.mark.asyncio

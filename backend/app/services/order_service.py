@@ -239,7 +239,8 @@ async def submit_table_order(
         )
 
     # 8. Empty Cart for Next Ordering Round and Restore Session Status
-    del_stmt = delete(CartItem).where(CartItem.session_id == session.id)
+    # Only the lines that went into this order: an item added a moment ago stays in the cart
+    del_stmt = delete(CartItem).where(CartItem.id.in_([ci.id for ci in cart_items]))
     await db.execute(del_stmt)
 
     session.status = SessionStatus.ACTIVE  # Kept active for additional ordering rounds

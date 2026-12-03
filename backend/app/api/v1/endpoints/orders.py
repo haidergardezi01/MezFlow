@@ -66,6 +66,11 @@ async def change_order_status(
     Broadcasts ORDER_STATUS_CHANGED event to table session and KDS channel.
     (FR-M3-07, NFR-02)
     """
+    if data.status.strip().upper() == "CANCELLED":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Cancel an order from the kitchen screen so the table is told the reason.",
+        )
     return await update_order_status(
         db=db,
         order_id=order_id,

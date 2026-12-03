@@ -305,7 +305,8 @@ async def update_table(
     )).scalar_one_or_none()
     if not table:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Table not found.")
-    changes = data.model_dump(exclude_unset=True, exclude={"status"})  # status only changes through seating, payment and cleanup
+    # status only changes through seating, payment and cleanup; nulls are ignored
+    changes = {k: v for k, v in data.model_dump(exclude_unset=True, exclude={"status"}).items() if v is not None}
     if "table_number" in changes and changes["table_number"] != table.table_number:
         clash = await db.execute(select(Table.id).where(
             Table.restaurant_id == current_user.restaurant_id, Table.table_number == changes["table_number"]))

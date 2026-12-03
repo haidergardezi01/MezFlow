@@ -42,6 +42,10 @@ class Settings(BaseSettings):
     SMTP_FROM_NAME: str = "MezFlow"
 
     # "Explain this dish" (optional). Without a key the restaurant's own details are shown as written.
+    # Short table links like /r/<slug>/t/table-4 are allowed only for this public demo restaurant;
+    # every real restaurant needs the table's own QR token (it cannot be guessed from the slug).
+    DEMO_RESTAURANT_SLUG: Optional[str] = "demo-bistro"
+
     AI_PROVIDER: Optional[str] = "gemini"
     AI_API_KEY: Optional[str] = None
     AI_MODEL: Optional[str] = None

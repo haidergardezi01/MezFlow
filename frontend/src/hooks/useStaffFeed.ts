@@ -23,6 +23,7 @@ export function useStaffFeed(refresh: () => void, pollMs = 4000, onEvent?: (even
     let retry: ReturnType<typeof setTimeout> | null = null;
     let attempts = 0;
     let stopped = false;
+    let debounce: ReturnType<typeof setTimeout> | null = null;
 
     const connect = () => {
       if (!restaurantId || !token || stopped) return;
@@ -34,12 +35,18 @@ export function useStaffFeed(refresh: () => void, pollMs = 4000, onEvent?: (even
       };
       ws.onmessage = (e) => {
         if (e.data === "pong") return;
+        let data: any = null;
         try {
-          onEventRef.current?.(JSON.parse(e.data));
+          data = JSON.parse(e.data);
+          onEventRef.current?.(data);
         } catch {
           // non-JSON frame
         }
-        refreshRef.current();
+        // Housekeeping and kitchen item ticks do not change the floor
+        if (data && ["CONNECTED", "RELAY", "ITEM_STATUS_UPDATED"].includes(data.event)) return;
+        // Several events often arrive together: refresh once
+        if (debounce) clearTimeout(debounce);
+        debounce = setTimeout(() => refreshRef.current(), 300);
       };
       ws.onclose = () => {
         setLive(false);
@@ -56,6 +63,7 @@ export function useStaffFeed(refresh: () => void, pollMs = 4000, onEvent?: (even
     return () => {
       stopped = true;
       clearInterval(poll);
+      if (debounce) clearTimeout(debounce);
       if (retry) clearTimeout(retry);
       ws?.close();
     };

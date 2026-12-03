@@ -96,11 +96,12 @@ async def update_settings(
     db: AsyncSession = Depends(get_db),
 ):
     r = await _mine(db, current_user)
-    changes = data.model_dump(exclude_unset=True)
+    # Address and phone may be cleared; anything else sent as null is ignored
+    changes = {k: v for k, v in data.model_dump(exclude_unset=True).items() if v is not None or k in ("address", "phone")}
     before = {k: str(getattr(r, k)) for k in changes if k != "operating_hours"}
     for key, value in changes.items():
         if key == "operating_hours":
-            value = {d: h for d, h in ((d, data.operating_hours[d].model_dump()) for d in data.operating_hours)}
+            value = {d: h.model_dump() for d, h in data.operating_hours.items()}
             value = {**(r.operating_hours or {}), **value}
         setattr(r, key, value)
     await record_audit_log(

@@ -13,7 +13,8 @@ from uuid import UUID
 
 from fastapi import HTTPException, status
 from pydantic import BaseModel
-from sqlalchemy import func, select
+from sqlalchemy import delete as sa_delete, func, select, update as sa_update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -203,8 +204,17 @@ async def record_payment(
     method: str,
     user: User,
     amount_received: Optional[Decimal] = None,
+    expected_total: Optional[Decimal] = None,
 ) -> BillResponse:
+    # Lock the session row: an order being placed holds this lock, so the bill below
+    # always includes it (and two cashiers cannot pay the same table at once).
+    locked = (await db.execute(
+        select(TableSession.id).where(TableSession.id == session_id).with_for_update()
+    )).scalar_one_or_none()
+    if not locked:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Dining session not found.")
     sess = await _load_session(db, session_id)
+    await db.refresh(sess)
     if sess.restaurant_id != user.restaurant_id:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Dining session not found.")
     if sess.status in (SessionStatus.CLOSED, SessionStatus.COMPLETED):
@@ -223,6 +233,11 @@ async def record_payment(
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail=f"{bill.orders_in_kitchen} order(s) are still in the kitchen. Close the bill once all food is served.",
+        )
+    if expected_total is not None and _money(expected_total) != bill.total:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"The bill changed to {bill.currency} {bill.total} (it was {_money(expected_total)}). Please check it again before taking payment.",
         )
 
     change_due = None
@@ -253,6 +268,7 @@ async def record_payment(
     sess.total_amount = bill.total
     table = sess.table
     table.status = TableStatus.AWAITING_CLEANUP  # payment does not free the table
+    await _finish_requests(db, sess.id, now)
     await record_audit_log(
         db, sess.restaurant_id, "BILL_PAID", user_id=user.id, resource_type="table_session", resource_id=str(sess.id),
         details={"table_number": table.table_number, "method": pay_method.value, "total": str(bill.total),
@@ -262,13 +278,67 @@ async def record_payment(
         db, sess.restaurant_id, "TABLE_STATUS_CHANGED", user_id=user.id, resource_type="table", resource_id=str(table.id),
         details={"table_number": table.table_number, "from": "occupied", "to": "awaiting_cleanup"},
     )
-    await db.commit()
+    try:
+        await db.commit()
+    except IntegrityError:
+        await db.rollback()
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="This bill has already been paid.")
 
     await session_connection_manager.publish_event(
         sess.id, {"event": "SESSION_CLOSED", "session_id": str(sess.id), "total": float(bill.total), "method": pay_method.value}
     )
     await _staff_event(sess.restaurant_id, {"event": "BILL_PAID", "session_id": str(sess.id), "table_id": str(table.id),
                                             "table_number": table.table_number, "total": float(bill.total)})
+    await _staff_event(sess.restaurant_id, {"event": "TABLE_STATUS_CHANGED", "table_id": str(table.id),
+                                            "table_number": table.table_number, "status": "awaiting_cleanup"})
+    return await compute_bill(db, session_id)
+
+
+async def _finish_requests(db: AsyncSession, session_id, now) -> None:
+    from app.models.service_request import ServiceRequest, ServiceRequestStatus
+    await db.execute(
+        sa_update(ServiceRequest)
+        .where(ServiceRequest.session_id == session_id, ServiceRequest.status != ServiceRequestStatus.DONE.value)
+        .values(status=ServiceRequestStatus.DONE.value, done_at=now)
+    )
+
+
+async def close_without_payment(db: AsyncSession, session_id: UUID, user: User, reason: str) -> BillResponse:
+    """For a table that leaves with nothing to pay (never ordered, or every order cancelled)."""
+    locked = (await db.execute(
+        select(TableSession.id).where(TableSession.id == session_id).with_for_update()
+    )).scalar_one_or_none()
+    if not locked:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Dining session not found.")
+    sess = await _load_session(db, session_id)
+    await db.refresh(sess)
+    if sess.restaurant_id != user.restaurant_id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Dining session not found.")
+    if sess.status in (SessionStatus.CLOSED, SessionStatus.COMPLETED):
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="This table's visit is already closed.")
+    bill = await compute_bill(db, session_id)
+    if bill.lines:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT,
+                            detail="This table has orders to pay for. Take the payment instead.")
+    now = get_utc_now()
+    sess.status = SessionStatus.CLOSED
+    sess.closed_at = now
+    sess.total_amount = Decimal("0.00")
+    table = sess.table
+    table.status = TableStatus.AWAITING_CLEANUP
+    await _finish_requests(db, sess.id, now)
+    from app.models.session import CartItem
+    await db.execute(sa_delete(CartItem).where(CartItem.session_id == sess.id))
+    await record_audit_log(
+        db, sess.restaurant_id, "SESSION_CLOSED_NO_BILL", user_id=user.id, resource_type="table_session",
+        resource_id=str(sess.id), details={"table_number": table.table_number, "reason": reason},
+    )
+    await record_audit_log(
+        db, sess.restaurant_id, "TABLE_STATUS_CHANGED", user_id=user.id, resource_type="table", resource_id=str(table.id),
+        details={"table_number": table.table_number, "from": "occupied", "to": "awaiting_cleanup"},
+    )
+    await db.commit()
+    await session_connection_manager.publish_event(sess.id, {"event": "SESSION_CLOSED", "session_id": str(sess.id), "total": 0})
     await _staff_event(sess.restaurant_id, {"event": "TABLE_STATUS_CHANGED", "table_id": str(table.id),
                                             "table_number": table.table_number, "status": "awaiting_cleanup"})
     return await compute_bill(db, session_id)

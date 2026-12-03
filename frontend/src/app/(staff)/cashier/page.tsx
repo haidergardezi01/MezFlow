@@ -120,11 +120,14 @@ function PaymentDialog({ table, onClose, onPaid }: { table: FloorTable; onClose:
       const res = await apiClient.post<Bill>(`/billing/sessions/${table.session_id}/pay`, {
         method,
         amount_received: method === "cash" && received ? received : null,
+        expected_total: bill?.total, // refused if the bill changed while this window was open
       });
       setBill(res.data);
       await onPaid();
     } catch (e: any) {
       setError(e.message);
+      // Show the current bill so the cashier collects the right amount
+      apiClient.get<Bill>(`/billing/sessions/${table.session_id}`).then((r) => setBill(r.data)).catch(() => {});
     } finally {
       setBusy(false);
     }

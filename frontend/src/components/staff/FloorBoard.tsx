@@ -81,13 +81,13 @@ export function FloorBoard({ tables, currency = "Rs", onSelect, action }: FloorB
               {t.status === "occupied" && (
                 <div className="text-[11px] text-slate-400 space-y-0.5">
                   <p className="flex items-center gap-1"><Users className="w-3 h-3" /> {t.diners} diner(s) · {t.orders} order(s)</p>
-                  {t.orders_in_kitchen > 0 && <p className="flex items-center gap-1 text-blue-300"><ChefHat className="w-3 h-3" /> {t.orders_in_kitchen} cooking</p>}
+                  {t.orders_in_kitchen > 0 && <p className="flex items-center gap-1 text-blue-300"><ChefHat className="w-3 h-3" /> {t.orders_in_kitchen} in kitchen</p>}
                   {t.orders_ready > 0 && <p className="flex items-center gap-1 text-emerald-300"><BellRing className="w-3 h-3" /> {t.orders_ready} ready to serve</p>}
                   <p className="text-white font-bold">{currency} {Number(t.running_total).toLocaleString("en-PK")}</p>
                 </div>
               )}
               {t.status === "awaiting_cleanup" && (
-                <p className="text-[11px] text-violet-300 flex items-center gap-1"><Sparkles className="w-3 h-3" /> Paid, waiting to be cleaned</p>
+                <p className="text-[11px] text-violet-300 flex items-center gap-1"><Sparkles className="w-3 h-3" /> Guests left, waiting to be cleaned</p>
               )}
               {action?.(t)}
             </div>

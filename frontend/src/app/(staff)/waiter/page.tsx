@@ -97,6 +97,24 @@ export default function WaiterPage() {
     return at - bt || a.tableNumber - b.tableNumber;
   });
 
+  const tableAction = (t: FloorTable) =>
+    t.status === "occupied" && t.session_id && Number(t.running_total) === 0 && t.orders_in_kitchen === 0 ? (
+      <button
+        type="button"
+        disabled={busy !== null}
+        onClick={(e) => {
+          e.stopPropagation();
+          act(`x${t.table_id}`, `/billing/sessions/${t.session_id}/close`);
+        }}
+        className="mt-1 w-full py-2 rounded-xl border border-surface-border text-slate-300 hover:text-white disabled:opacity-50 text-xs font-bold"
+        title="The table left without ordering, or every order was cancelled"
+      >
+        Close table (nothing to pay)
+      </button>
+    ) : (
+      cleanButton(t)
+    );
+
   const cleanButton = (t: FloorTable) =>
     t.status === "awaiting_cleanup" ? (
       <button
@@ -203,7 +221,7 @@ export default function WaiterPage() {
 
           <section>
             <h2 className="text-xs font-bold uppercase tracking-wider text-slate-400 mb-2">Floor</h2>
-            <FloorBoard tables={tables} action={cleanButton} />
+            <FloorBoard tables={tables} action={tableAction} />
           </section>
         </div>
       )}

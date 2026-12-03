@@ -23,6 +23,11 @@ CASH_ROLES = [UserRole.MANAGER, UserRole.CASHIER]
 class PaymentRequest(BaseModel):
     method: str = Field(..., description="cash or card")
     amount_received: Optional[Decimal] = Field(None, ge=0, description="Cash handed over (for change)")
+    expected_total: Optional[Decimal] = Field(None, ge=0, description="Total the cashier saw; refused if the bill changed")
+
+
+class CloseRequest(BaseModel):
+    reason: str = Field("Left without ordering", min_length=3, max_length=200)
 
 
 def _diner_header(x_diner_id: Optional[str] = Header(None)) -> UUID:
@@ -74,7 +79,20 @@ async def take_payment(
     db: AsyncSession = Depends(get_db),
 ):
     """Cashier records cash or card; the session closes and the table waits for cleanup."""
-    return await billing_service.record_payment(db, session_id, data.method, current_user, data.amount_received)
+    return await billing_service.record_payment(
+        db, session_id, data.method, current_user, data.amount_received, data.expected_total
+    )
+
+
+@router.post("/billing/sessions/{session_id}/close", response_model=BillResponse, tags=["Billing & Payments"])
+async def close_unbilled(
+    session_id: UUID,
+    data: CloseRequest = CloseRequest(),
+    current_user: User = Depends(require_roles(FLOOR_ROLES)),
+    db: AsyncSession = Depends(get_db),
+):
+    """Close a table that has nothing to pay (left without ordering / everything cancelled)."""
+    return await billing_service.close_without_payment(db, session_id, current_user, data.reason)
 
 
 @router.post("/tables/{table_id}/cleaned", response_model=FloorTable, tags=["Billing & Payments"])

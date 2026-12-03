@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 from typing import Optional, Tuple
 from uuid import UUID
 from sqlalchemy import select, func
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from fastapi import HTTPException, status
 
@@ -98,9 +99,18 @@ async def join_or_create_table_session(
             session_token=session_token,
             status=SessionStatus.ACTIVE,
         )
-        db.add(session)
-        table.status = TableStatus.OCCUPIED
-        await db.flush()
+        table_id = table.id
+        try:
+            async with db.begin_nested():  # someone at the same table may have opened it a moment ago
+                db.add(session)
+                table.status = TableStatus.OCCUPIED
+                await db.flush()
+        except IntegrityError:
+            # The other scan won: join the session it opened
+            session = (await db.execute(select(TableSession).where(
+                TableSession.table_id == table_id,
+                TableSession.status.in_([SessionStatus.ACTIVE, SessionStatus.SUBMITTING]),
+            ))).scalar_one()
 
     # 3. Register or Resume Diner
     diner = None

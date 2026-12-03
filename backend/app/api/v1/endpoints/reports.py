@@ -230,6 +230,12 @@ async def summary(
     )
 
 
+def _cell(value):
+    """Stop spreadsheet apps from running text as a formula (names and notes come from diners)."""
+    text = "" if value is None else str(value)
+    return "'" + text if text[:1] in ("=", "+", "-", "@", "\t", "\r") else text
+
+
 CSV_COLUMNS = [
     "order", "date", "time", "table", "status", "items", "dishes", "food_total", "placed_by",
     "accepted_after_min", "prep_minutes", "target_minutes", "delayed", "served_at", "cancel_reason",
@@ -272,16 +278,16 @@ async def orders_csv(
         local = o.placed_at.astimezone(LOCAL_TZ)
         prep = _minutes(o.preparing_started_at, o.ready_at)
         acc = _minutes(o.placed_at, o.confirmed_at)
-        w.writerow([
+        w.writerow([_cell(v) for v in [
             o.display_number, local.date().isoformat(), local.strftime("%H:%M"),
-            o.table.name if o.table else "", o.status.value, sum(i.quantity for i in lines),
+            (o.table.name or f"Table {o.table.table_number}") if o.table else "", o.status.value, sum(i.quantity for i in lines),
             "; ".join(f"{i.quantity}x {i.item_name}" + (f" ({', '.join(m.option_name for m in i.modifiers)})" if i.modifiers else "") for i in lines),
             f"{sum(Decimal(str(i.total_price)) for i in lines):.2f}", diner_names.get(o.placed_by_diner_id, ""),
             f"{acc:.1f}" if acc is not None else "", f"{prep:.1f}" if prep is not None else "",
             o.target_prep_minutes or 15, "yes" if prep is not None and prep > (o.target_prep_minutes or 15) else "no",
             o.dispatched_at.astimezone(LOCAL_TZ).strftime("%Y-%m-%d %H:%M") if o.dispatched_at else "",
             reasons.get(o.id, "") or "",
-        ])
+        ]])
     name = f"mezflow-orders-{date_from.isoformat()}-to-{date_to.isoformat()}.csv"
     return StreamingResponse(
         iter(["﻿" + buf.getvalue()]),  # BOM so Excel opens Urdu names correctly

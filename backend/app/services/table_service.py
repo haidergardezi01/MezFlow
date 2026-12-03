@@ -45,7 +45,10 @@ async def lookup_table_by_token(
         query = query.where(restaurant_filter)
     row = (await db.execute(query)).first()
 
-    if not row and restaurant_filter is not None:
+    from app.core.config import settings as _settings
+
+    demo_ok = bool(restaurant_ref) and restaurant_ref.lower() == (_settings.DEMO_RESTAURANT_SLUG or "").lower()
+    if not row and restaurant_filter is not None and demo_ok:
         token_clean = qr_code_token.lower().replace("-", "").replace("_", "").replace(" ", "")
         num_part = token_clean[5:] if token_clean.startswith("table") else token_clean
         if num_part.isdigit():

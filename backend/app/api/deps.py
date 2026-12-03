@@ -192,6 +192,11 @@ async def get_current_user(
             user_res = await db.execute(user_stmt)
             user = user_res.scalar_one()
 
+        if not user.is_active:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Your access has been turned off. Please ask your restaurant manager.",
+            )
         return user
 
     # 2. Local JWT Fallback (HS256)
@@ -229,7 +234,7 @@ async def get_current_user(
     if not user.is_active:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Account is inactive. Contact management.",
+            detail="Your access has been turned off. Please ask your restaurant manager.",
         )
 
     return user

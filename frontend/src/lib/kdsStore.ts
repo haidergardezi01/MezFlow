@@ -199,15 +199,13 @@ export const useKDSStore = create<KDSState>((set, get) => ({
 
     switch (data.event) {
       case "NEW_ORDER":
-        if (data.order) {
-          audioAlerts.playNewOrderChime();
-          get().fetchActiveOrders();
-          get().fetchSummary();
-        }
+        audioAlerts.playNewOrderChime();
+        get().fetchActiveOrders(true);
+        get().fetchSummary();
         break;
 
       case "ORDER_BUMPED":
-        if (data.new_status === "DISPATCHED") {
+        if (data.new_status === "DISPATCHED" || data.new_status === "CANCELLED") {
           set((state) => ({
             orders: state.orders.filter((o) => o.id !== data.order_id),
           }));
